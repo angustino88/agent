@@ -76,13 +76,21 @@ class DeviceObservationReporter:
 
     def refresh_policy(self) -> MonitoringPolicy:
         """Fetch the policy (cheap ``304`` when unchanged). A new generation forces a snapshot."""
+        with self._lock:
+            return self._refresh_policy_locked()
+
+    def _refresh_policy_locked(self) -> MonitoringPolicy:
         etag = self._policy.etag if self._policy else ""
         fresh = self._client.get_monitoring_policy(etag)
         if fresh is not None:
             if self._policy is None or fresh.generation_key != self._policy.generation_key:
                 self._state.pop("fingerprint", None)
             self._policy = fresh
-        assert self._policy is not None
+        if self._policy is None:
+            fresh = self._client.get_monitoring_policy("")
+            if fresh is None:
+                raise errors.AgentApiError("Monitoring policy returned 304 without a cached policy")
+            self._policy = fresh
         return self._policy
 
     # ------------------------------------------------------------------ reporting
@@ -100,7 +108,7 @@ class DeviceObservationReporter:
                 if ack is not None and pending.get("fingerprint") == self._fingerprint(devices) and not force:
                     return ack
 
-            policy = self._policy or self.refresh_policy()
+            policy = self._policy or self._refresh_policy_locked()
             connected = [d for d in devices if d.state == "connected"]
             if len(connected) > policy.max_devices:
                 self._log("warning", f"{len(connected)} devices exceed the limit of {policy.max_devices}; not reported")
@@ -118,7 +126,8 @@ class DeviceObservationReporter:
                 "is_complete": True,
                 "devices": [d.to_body() for d in sorted(connected, key=lambda d: d.observation_key)],
             }
-            if policy.max_body_bytes and len(json.dumps(body, separators=(",", ":"))) > policy.max_body_bytes:
+            encoded_len = len(json.dumps(body, separators=(",", ":")).encode("utf-8"))
+            if policy.max_body_bytes and encoded_len > policy.max_body_bytes:
                 self._log("warning", "snapshot exceeds the backend body limit; not reported")
                 return None
             batch = {"idempotency_key": str(uuid.uuid4()), "body": body, "fingerprint": fingerprint}
@@ -141,13 +150,23 @@ class DeviceObservationReporter:
             # observation_conflict (sequence taken) or snapshot_required: drop and resend a fresh snapshot
             if error.code == "request_in_progress":
                 raise
+            if error.code == "observation_generation_mismatch":
+                self._policy = None
             self._log("warning", f"batch rejected, will send a new snapshot: {error}")
             self._clear(batch, sent=False)
             return None
-        except errors.ValidationFailed as error:
+        except (errors.ValidationFailed, errors.PayloadTooLarge) as error:
             self._log("error", f"batch rejected as invalid: {error}")
             self._clear(batch, sent=False)
             return None
+        except (errors.Unauthenticated, errors.NotEnrolled):
+            raise
+        except errors.AgentApiError as error:
+            if not error.is_retryable:
+                self._log("error", f"batch rejected permanently: {error}")
+                self._clear(batch, sent=False)
+                return None
+            raise
         if ack.disposition == "stale":
             self._log("warning", f"sequence {ack.sequence} was stale; the next snapshot uses a newer one")
         self._clear(batch, sent=True)

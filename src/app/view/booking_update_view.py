@@ -12,15 +12,20 @@ from src.mvc.event_logger import log_events
 from src.utils.metaclass import metaclass_factory
 
 
+def _repolish(widget) -> None:
+    style = widget.style()
+    if style is not None:
+        style.unpolish(widget)
+        style.polish(widget)
+
+
 @log_events("showEvent", "closeEvent", logger_name="view.logger")
 class BookingUpdateView(QDialog, BaseView, metaclass=metaclass_factory(QDialog, BaseView)):
     def __init__(self):
         super().__init__()
         self.ui = Ui_BookingUpdateDialog()
         self.ui.setupUi(self)
-        self.ui.label_8.setText("Action")
-        self.ui.label_6.setText("Starts at:")
-        self.ui.label_7.setText("Ends at:")
+        self.ui.validation_label.hide()
         self.ui.booking_status_combo.currentIndexChanged.connect(lambda _: self._on_action_changed())
         self.ui.to_datetime_edit.dateTimeChanged.connect(lambda _: self._validate())
 
@@ -29,19 +34,30 @@ class BookingUpdateView(QDialog, BaseView, metaclass=metaclass_factory(QDialog, 
         for action in BookingAction:
             self.ui.booking_status_combo.addItem(action.value, action)
         self.set_minimum_ends_at_now()
+        self._on_action_changed()
 
     # ------------------------------------------------------------------ internals
 
     def _on_action_changed(self) -> None:
-        # Ending a booking keeps its booked end time; only extending edits it.
-        self.ui.to_datetime_edit.setEnabled(self.get_action() is BookingAction.EXTEND)
+        is_extend = self.get_action() is BookingAction.EXTEND
+        self.ui.to_datetime_edit.setEnabled(is_extend)
+        self.ui.update_btn.setText("Extend Booking" if is_extend else "End Booking")
+        self.ui.update_btn.setProperty("variant", "primary" if is_extend else "danger")
+        _repolish(self.ui.update_btn)
         self._validate()
 
     def _validate(self) -> bool:
-        ok = self.get_action() is not BookingAction.EXTEND or (
-            self.ui.to_datetime_edit.dateTime() > self.ui.from_datetime_edit.dateTime()
-        )
-        self.ui.to_datetime_edit.setStyleSheet("" if ok else "QDateTimeEdit { border: 2px solid #d9534f; }")
+        is_extend = self.get_action() is BookingAction.EXTEND
+        ok = True
+        message = ""
+        if is_extend and self.ui.to_datetime_edit.dateTime() <= self.ui.from_datetime_edit.dateTime():
+            ok = False
+            message = "End time must be later than the booking start time."
+        self.ui.to_datetime_edit.setProperty("invalid", not ok)
+        _repolish(self.ui.to_datetime_edit)
+        self.ui.validation_label.setText(message)
+        self.ui.validation_label.setVisible(not ok)
+        self.ui.update_btn.setEnabled(ok)
         return ok
 
     @staticmethod

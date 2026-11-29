@@ -58,7 +58,8 @@ class PnpDeviceCollector(BaseThread):
 
     @property
     def watch_list(self) -> Optional[WatchList]:
-        return self._watch_list
+        with self._lock:
+            return self._watch_list
 
     def set_watch_list(self, watch_list: WatchList) -> None:
         with self._lock:
@@ -81,7 +82,8 @@ class PnpDeviceCollector(BaseThread):
 
     def request_discovery(self) -> None:
         """Send a discovery snapshot after the next scan (admin action in the Device Scan dialog)."""
-        self._discovery_requested = True
+        with self._lock:
+            self._discovery_requested = True
 
     # ------------------------------------------------------------------ thread
 
@@ -103,14 +105,19 @@ class PnpDeviceCollector(BaseThread):
         found = self._scanner() if self._scanner else self._scan()
         with self._lock:
             self._present = found
-        if self._watch_list is None:
+            watch_list = self._watch_list
+        if watch_list is None:
             self._load_watch_list()
-        if self._watch_list is not None:
-            self._apply(self._watch_list.select(found.values()))
+            watch_list = self.watch_list
+        if watch_list is not None:
+            self._apply(watch_list.select(found.values()), watch_list)
             self._report(self._reporter, self.watched_devices)
-        if self._discovery_requested:
-            self._discovery_requested = False
-            watched = {d.observation_key for d in self._watch_list.select(found.values())} if self._watch_list else set()
+        with self._lock:
+            discovery_due = self._discovery_requested
+            if discovery_due:
+                self._discovery_requested = False
+        if discovery_due:
+            watched = {d.observation_key for d in watch_list.select(found.values())} if watch_list else set()
             new = [d for d in found.values() if is_discoverable(d) and d.observation_key not in watched]
             self._report(self._discovery_reporter, new, force=True)  # only devices nobody registered yet
 
@@ -139,12 +146,15 @@ class PnpDeviceCollector(BaseThread):
             raise
         return found
 
-    def _label(self, device: ObservedDevice) -> str:
-        expected = self._watch_list.match(device) if self._watch_list else None
+    @staticmethod
+    def _label(device: ObservedDevice, watch_list: Optional[WatchList]) -> str:
+        expected = watch_list.match(device) if watch_list else None
         return expected.name if expected else device.name
 
-    def _apply(self, watched: list[ObservedDevice]) -> None:
+    def _apply(self, watched: list[ObservedDevice], watch_list: Optional[WatchList]) -> None:
         found = {d.observation_key: d for d in watched}
+        connected_events: list[tuple[str, str]] = []
+        disconnected_events: list[tuple[str, str]] = []
         with self._lock:
             if not self._has_baseline:
                 # The first scan after a (new) watch list is the current state: never report an
@@ -153,22 +163,26 @@ class PnpDeviceCollector(BaseThread):
                 self._streak.clear()
                 self._has_baseline = True
                 for device in found.values():
-                    self.watched_connected.emit(self._label(device), device.pnp_id)
-                return
-            for key in set(found) | set(self._confirmed):
-                differs = (key in found) != (key in self._confirmed)
-                self._streak[key] = self._streak.get(key, 0) + 1 if differs else 0
-                if self._streak[key] < self.DEBOUNCE_SCANS:
-                    continue
-                self._streak.pop(key, None)
-                if key in found:
-                    self._confirmed[key] = found[key]
-                    self.watched_connected.emit(self._label(found[key]), found[key].pnp_id)
-                else:
-                    device = self._confirmed.pop(key)
-                    self.watched_disconnected.emit(self._label(device), device.pnp_id)
-            for key in [k for k in self._streak if k not in found and k not in self._confirmed]:
-                del self._streak[key]
+                    connected_events.append((self._label(device, watch_list), device.pnp_id))
+            else:
+                for key in set(found) | set(self._confirmed):
+                    differs = (key in found) != (key in self._confirmed)
+                    self._streak[key] = self._streak.get(key, 0) + 1 if differs else 0
+                    if self._streak[key] < self.DEBOUNCE_SCANS:
+                        continue
+                    self._streak.pop(key, None)
+                    if key in found:
+                        self._confirmed[key] = found[key]
+                        connected_events.append((self._label(found[key], watch_list), found[key].pnp_id))
+                    else:
+                        device = self._confirmed.pop(key)
+                        disconnected_events.append((self._label(device, watch_list), device.pnp_id))
+                for key in [k for k in self._streak if k not in found and k not in self._confirmed]:
+                    del self._streak[key]
+        for label, pnp_id in connected_events:
+            self.watched_connected.emit(label, pnp_id)
+        for label, pnp_id in disconnected_events:
+            self.watched_disconnected.emit(label, pnp_id)
 
     @staticmethod
     def _report(reporter: DeviceObservationReporter, devices: list[ObservedDevice], force: bool = False) -> None:

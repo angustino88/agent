@@ -59,3 +59,16 @@ def test_parse_checks_keeps_valid_ones_and_reports_the_rest():
     checks, rejected = parse_checks([vector(), vector(key="other", probe__type="shell"), "junk"])
     assert [c.key for c in checks] == ["vector-license-client"]
     assert set(rejected) == {"other", "#2"}
+
+
+@pytest.mark.parametrize(
+    "changes, message",
+    [
+        ({"probe__timeout_s": True}, "timeout_s"),
+        ({"revision": True}, "revision"),
+        ({"interval_minutes": False}, "interval_minutes"),
+    ],
+)
+def test_booleans_are_rejected_for_integer_fields(changes, message):
+    with pytest.raises(InvalidCheck, match=message):
+        parse_check(vector(**changes))

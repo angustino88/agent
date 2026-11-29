@@ -1,10 +1,49 @@
 """Remote Desktop (RDP) session utilities for Windows."""
 from __future__ import annotations
 
-import os
+import ipaddress
 import re
 import socket
-from subprocess import CREATE_NO_WINDOW, STDOUT, check_output
+import subprocess
+
+_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _extract_ip(endpoint: str) -> str | None:
+    """Extract a valid IPv4 or IPv6 address from a ``netstat -n`` host:port token."""
+    token = (endpoint or "").strip()
+    if not token:
+        return None
+    if token.startswith("["):
+        end = token.find("]")
+        if end == -1:
+            return None
+        host = token[1:end]
+    else:
+        host = token.rsplit(":", 1)[0]
+    host = host.split("%", 1)[0].strip()  # strip IPv6 zone index (e.g. %12)
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        return None
+
+
+def _netstat_rdp_lines() -> list[str]:
+    try:
+        completed = subprocess.run(
+            ["netstat", "-n"],
+            capture_output=True,
+            text=True,
+            encoding="latin1",
+            errors="replace",
+            timeout=5,
+            creationflags=_CREATE_NO_WINDOW,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [line for line in completed.stdout.splitlines() if ":3389" in line]
+
 
 class RemoteDesktop:
     @staticmethod
@@ -33,10 +72,12 @@ class RemoteDesktop:
         Get the IP address of the remote desktop client.
         Returns None if not found.
         """
-        for resp in os.popen('netstat -n | find ":3389"'):
-            parts = re.sub(r'\s+', ';', resp.strip()).split(';')
-            if len(parts) == 4 and ':3389' in parts[1] and parts[3] == 'ESTABLISHED':
-                return parts[2].split(':')[0].strip()
+        for resp in _netstat_rdp_lines():
+            parts = re.sub(r"\s+", ";", resp.strip()).split(";")
+            if len(parts) == 4 and ":3389" in parts[1] and parts[3] == "ESTABLISHED":
+                ip = _extract_ip(parts[2])
+                if ip:
+                    return ip
         return None
 
     @staticmethod
@@ -45,10 +86,12 @@ class RemoteDesktop:
         Get a list of IP addresses for all hosts with active RDP sessions.
         """
         ips = []
-        for resp in os.popen('netstat -n | find ":3389"'):
-            parts = re.sub(r'\s+', ';', resp.strip()).split(';')
-            if len(parts) == 4 and ':3389' in parts[2] and parts[3] == 'ESTABLISHED':
-                ips.append(parts[2].split(':')[0].strip())
+        for resp in _netstat_rdp_lines():
+            parts = re.sub(r"\s+", ";", resp.strip()).split(";")
+            if len(parts) == 4 and ":3389" in parts[2] and parts[3] == "ESTABLISHED":
+                ip = _extract_ip(parts[2])
+                if ip:
+                    ips.append(ip)
         return ips
 
     @staticmethod
@@ -57,12 +100,28 @@ class RemoteDesktop:
         Check if there is an active RDP session.
         Returns True if connected, False otherwise.
         """
-        output = check_output('qwinsta', stderr=STDOUT, creationflags=CREATE_NO_WINDOW).decode('latin1')
-        return any('rdp-tcp#' in line and 'Active' in line for line in output.split('\r\n'))
+        try:
+            output = subprocess.check_output(
+                ["qwinsta"],
+                stderr=subprocess.STDOUT,
+                timeout=5,
+                creationflags=_CREATE_NO_WINDOW,
+            ).decode("latin1", errors="replace")
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return any("rdp-tcp#" in line and "Active" in line for line in output.splitlines())
 
     @staticmethod
     def disconnect() -> None:
         """
         Disconnect the current RDP session.
         """
-        os.system('tsdiscon')
+        try:
+            subprocess.run(
+                ["tsdiscon"],
+                timeout=5,
+                creationflags=_CREATE_NO_WINDOW,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass

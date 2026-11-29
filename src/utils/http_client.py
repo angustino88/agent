@@ -173,10 +173,38 @@ class ClientRequest:
     def _truncate(s: str, limit: int = 400) -> str:
         return s if len(s) <= limit else f"{s[:limit]}...(+{len(s) - limit} chars)"
 
-    @staticmethod
-    def _safe_json(obj: Any) -> str:
+    _SENSITIVE_KEYS = frozenset({
+        "otp",
+        "password",
+        "passwd",
+        "refresh",
+        "access",
+        "token",
+        "access_token",
+        "refresh_token",
+        "grant",
+        "secret",
+        "api_key",
+        "apikey",
+        "master_code",
+        "authorization",
+    })
+
+    @classmethod
+    def _redact_sensitive(cls, obj: Any) -> Any:
+        if isinstance(obj, dict):
+            return {
+                k: "***" if str(k).lower() in cls._SENSITIVE_KEYS else cls._redact_sensitive(v)
+                for k, v in obj.items()
+            }
+        if isinstance(obj, list):
+            return [cls._redact_sensitive(item) for item in obj]
+        return obj
+
+    @classmethod
+    def _safe_json(cls, obj: Any) -> str:
         try:
-            return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), default=str)
+            return json.dumps(cls._redact_sensitive(obj), ensure_ascii=False, separators=(",", ":"), default=str)
         except Exception:
             return str(obj)
 

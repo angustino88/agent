@@ -140,3 +140,35 @@ def test_key_saved_to_the_file_fallback_is_found_by_an_os_keystore_store(store, 
     other = IdentityStore(tmp_path / "agent", key_store=EmptyKeystore())
     identity, key = load_credentials(other)
     assert identity.is_enrolled and key is not None
+
+
+@pytest.mark.parametrize(
+    "code, expected_exit",
+    [
+        ("invalid_proof", 3),
+        ("invalid_request", 1),
+        ("invalid_grant", 2),
+    ],
+)
+def test_cli_enroll_exit_codes_for_rejection_reasons(monkeypatch, tmp_path, code, expected_exit):
+    from src import agent_cli
+
+    def fake_enroll(*args, **kwargs):
+        raise errors.EnrollmentRejected("rejected", status=400, code=code)
+
+    monkeypatch.setattr(agent_cli, "enroll", fake_enroll)
+    rc = agent_cli.main(
+        [
+            "--home",
+            str(tmp_path),
+            "enroll",
+            "--url",
+            "https://backend.example/api/dept_a",
+            "--agent-uid",
+            AGENT_UID,
+            "--grant",
+            "eg_secret",
+            "--unattended",
+        ]
+    )
+    assert rc == expected_exit

@@ -194,3 +194,54 @@ def test_license_checks_fetch_with_etag_and_report_with_idempotency_key(client, 
     assert sent.url.endswith("/agent/license-checks/vector-license-client/actions/report")
     assert sent.headers["Idempotency-Key"] == "11111111-1111-1111-1111-111111111111"
     _verify(sent, key, "/agent/license-checks/vector-license-client/actions/report")
+
+
+def test_lowercase_headers_and_503_retry_after_are_handled(client, session):
+    session.queue(
+        200,
+        {
+            "data": {
+                "generation_key": "g",
+                "max_devices": None,
+                "max_body_bytes": None,
+                "freshness_seconds": None,
+                "interface_names": [],
+            }
+        },
+        {"etag": '"lower-v1"'},
+    )
+    policy = client.get_monitoring_policy()
+    assert policy.etag == '"lower-v1"'
+    assert policy.max_devices == 0 and policy.max_body_bytes == 0 and policy.freshness_seconds == 0
+
+    session.queue(
+        200,
+        {
+            "data": {
+                "batch_key": "k",
+                "sequence": 1,
+                "disposition": {"value": "applied", "label": "A"},
+                "received_at": "2026-11-18T07:00:00Z",
+            }
+        },
+        {"idempotency-replayed": "true"},
+    )
+    ack = client.report_device_observations({"devices": []}, "11111111-1111-1111-1111-111111111111")
+    assert ack.replayed is True
+
+    session.queue(
+        503,
+        {"error": {"code": "unavailable", "message": "busy"}},
+        {"retry-after": "12"},
+    )
+    with pytest.raises(errors.ServerError) as caught:
+        client.heartbeat()
+    assert caught.value.retry_after == 12.0
+
+
+def test_report_license_check_url_quotes_check_key(client, session, key):
+    session.queue(201, {"data": {"status": "ok"}})
+    client.report_license_check("check/with spaces", {"status": "ok"}, "11111111-1111-1111-1111-111111111111")
+    sent = session.sent[0]
+    assert sent.url.endswith("/agent/license-checks/check%2Fwith%20spaces/actions/report")
+    _verify(sent, key, "/agent/license-checks/check%2Fwith%20spaces/actions/report")

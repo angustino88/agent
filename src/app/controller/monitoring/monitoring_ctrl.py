@@ -43,9 +43,10 @@ class MonitoringCtrl(BaseController):
         self._storage_quota_monitor.exception.connect(self._log_exception)
 
         self._device_reporter = self._backend_model.device_observation_reporter(PNP_COLLECTOR_KEY)
+        self._discovery_reporter = self._backend_model.device_observation_reporter(DISCOVERY_COLLECTOR_KEY)
         self._device_collector = PnpDeviceCollector(
             self._device_reporter,
-            self._backend_model.device_observation_reporter(DISCOVERY_COLLECTOR_KEY),
+            self._discovery_reporter,
             TaskScheduleConfig.PNP_DEVICE_SCAN,
         )
         self._device_collector.watched_connected.connect(
@@ -70,12 +71,17 @@ class MonitoringCtrl(BaseController):
     def _log_exception(self, e: Exception) -> None:
         self._logger.warning(f"[Monitoring] {e}")
 
+    def teardown(self):
+        """Stop background threads on application exit."""
+        self.shutdown()
+        super().teardown()
+
     def shutdown(self):
         """Stop background threads (call on application exit)."""
         try:
             if self._device_collector and self._device_collector.isRunning():
                 self._device_collector.kill()
-                self._device_collector.wait()
+                self._device_collector.wait(3000)
                 self._logger.info("[Devices] Collector stopped")
         except Exception as e:
             self._logger.exception(f"[Monitoring] Shutdown error: {e}")
@@ -90,6 +96,11 @@ class MonitoringCtrl(BaseController):
         except agent_errors.AgentApiError as e:
             self._logger.warning(f"[Monitoring] Policy refresh failed: {e}")
             return
+        if self._discovery_reporter is not None:
+            try:
+                self._discovery_reporter.refresh_policy()
+            except agent_errors.AgentApiError as e:
+                self._logger.debug(f"[Monitoring] Discovery policy refresh deferred: {e}")
         watch_list = WatchList.from_policy(policy.expected_devices)
         if watch_list != self._device_collector.watch_list:
             self._logger.info(
@@ -119,7 +130,7 @@ class MonitoringCtrl(BaseController):
         for lic in self._license_collector.due_warnings(now):
             text = warning_text(lic, now)
             self._logger.warning(f"[Licenses] {text}")
-            self.view.show_notification(text, duration="long")
+            self.view.show_notification(text, duration="long", title="License Expiring")
 
     @task(schedule=TaskScheduleConfig.STORAGE_QUOTA_MONITOR, heavy=True)
     def measure_storage_quota(self):

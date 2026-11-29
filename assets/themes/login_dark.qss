@@ -1,0 +1,172 @@
+/* =========================================================================
+   Lab Mango — Scoped Dark Overlay Theme (Matte Obsidian + Vivid Nightfall)
+   Neutral dark charcoal surfaces with surgical purple accent ONLY on the
+   primary action, focus ring, and the original login left vertical stripe.
+   ========================================================================= */
+
+QDialog#LoginDialog,
+QDialog#BlankDialog,
+QDialog#TempLoginDialog {
+    background-color: @dark-bg;
+    color: @dark-text;
+    font-family: @font-family;
+    font-size: @fs-base;
+}
+
+QFrame[role="login-input-box"] {
+    background-color: @dark-card;
+    border: 1px solid @dark-border;
+    border-radius: 7px;
+}
+
+QFrame[role="login-left-accent"] {
+    background-color: qlineargradient(
+        x1:0, y1:0, x2:0, y2:1,
+        stop:0 #9B4DDE,
+        stop:1 #7A2CC0
+    );
+    border: none;
+    border-top-left-radius: 6px;
+    border-bottom-left-radius: 6px;
+    margin: 1px 0px 1px 1px;
+    min-width: 5px;
+    max-width: 5px;
+}
+
+QLabel {
+    color: @dark-text;
+    background: transparent;
+}
+QLabel[role="login-title"] {
+    color: @dark-text;
+    font-size: 24pt;
+    font-weight: 500;
+}
+QLabel[role="dialog-title"] {
+    color: @dark-text;
+    font-size: @fs-lg;
+    font-weight: 600;
+}
+QLabel[role="login-subtitle"] {
+    color: @dark-muted;
+    font-size: @fs-base;
+}
+QLabel[role="hint"] {
+    color: @dark-muted;
+    font-size: @fs-sm;
+}
+QLabel[role="error-text"] {
+    color: #FCA5A5;
+    background-color: rgba(220, 38, 38, 0.14);
+    border: 1px solid rgba(220, 38, 38, 0.35);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: @fs-sm;
+}
+
+QLineEdit {
+    background-color: @dark-input;
+    color: @dark-text;
+    border: 1px solid @dark-border;
+    border-radius: 7px;
+    padding: 8px 14px;
+    min-height: 26px;
+    font-size: 10pt;
+    font-weight: 500;
+    selection-background-color: @dark-accent;
+    selection-color: @dark-accent-text;
+}
+QLineEdit:hover {
+    border-color: #3B3F4E;
+}
+QLineEdit:focus {
+    border: 1px solid @dark-accent-hover;
+}
+QLineEdit:disabled {
+    color: @dark-muted;
+    background-color: #0E1014;
+}
+QLineEdit[role="otp-input"] {
+    background-color: @dark-card;
+    font-family: @font-mono;
+    font-size: 17pt;
+    font-weight: 700;
+    letter-spacing: 8px;
+    padding: 10px 14px;
+    min-height: 36px;
+}
+
+QPushButton {
+    background-color: #1E2028;
+    color: #E5E7EB;
+    border: 1px solid #303440;
+    border-radius: 7px;
+    padding: 7px 18px;
+    min-height: 22px;
+    min-width: 96px;
+    font-weight: 600;
+}
+QPushButton:hover {
+    background-color: #272A35;
+    border-color: #414656;
+    color: #FFFFFF;
+}
+QPushButton:pressed {
+    background-color: #171920;
+}
+QPushButton:disabled {
+    color: #6B7280;
+    background-color: #16181F;
+    border-color: #232630;
+}
+
+QPushButton[variant="primary"] {
+    background-color: @dark-accent;
+    color: @dark-accent-text;
+    border: 1px solid @dark-accent;
+    font-weight: 600;
+}
+QPushButton[variant="primary"]:hover {
+    background-color: @dark-accent-hover;
+    border-color: @dark-accent-hover;
+    color: @dark-accent-text;
+}
+QPushButton[variant="primary"]:pressed {
+    background-color: #6822A8;
+    border-color: #6822A8;
+    color: @dark-accent-text;
+}
+QPushButton[variant="primary"]:disabled {
+    background-color: #232530;
+    border-color: #2A2D37;
+    color: #6B7280;
+}
+
+QPushButton[variant="link"] {
+    border: none;
+    background: transparent;
+    color: #B784F7;
+    min-width: 0;
+    padding: 4px 6px;
+    font-weight: 500;
+}
+QPushButton[variant="link"]:hover {
+    color: #D4B4FE;
+    text-decoration: underline;
+}
+QPushButton[variant="link"]:disabled {
+    color: #6B7280;
+    background: transparent;
+}
+
+QPushButton[role="logo-btn"] {
+    border: none;
+    background: transparent;
+    min-width: 0;
+    padding: 0;
+}
+QPushButton[role="logo-btn"]:hover,
+QPushButton[role="logo-btn"]:pressed {
+    background: transparent;
+    border: none;
+}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import getpass
+import hmac
 import threading
 from dataclasses import dataclass
 from typing import Optional
@@ -16,7 +17,8 @@ from src.app.model.types.login_event import LoginEvent
 from src.app.model.types.login_info import LoginInfo
 from src.app.model.types.login_mode import LoginMode
 from src.app.model.types.user_attributes import UserAttributes
-from src.core.agent_api.errors import BackendUnreachable
+from src.app.view.ui_dispatch import UiDispatcher
+from src.core.agent_api.errors import BackendUnreachable, ValidationFailed
 from src.core.otp.otp_manager import OTPManager
 from src.mvc.base_controller import BaseController
 from src.mvc.slot_guard import slot_guard
@@ -37,8 +39,8 @@ class LoginCtrl(BaseController):
         self._pending = _PendingLogin()
         self._login_event = LoginEvent.SCREEN_LOGOUT
         self._otp_manager: Optional[OTPManager] = None
+        self._ui: Optional[UiDispatcher] = None
         self._login_event_monitor = LoginEventMonitor()
-        self._login_event_monitor.event.connect(self._on_login_event)
 
     def init(self):
         self._app_settings = self.model.config_model.app_settings
@@ -52,16 +54,35 @@ class LoginCtrl(BaseController):
         self._gateway_model = self.model.gateway_model
         self._computer_name = self.model.computer_model.computer_name
         self._otp_manager = OTPManager(primary_sender=self._gateway_model.service)
+        self._ui = UiDispatcher(self._login_view)
+        self._login_event_monitor.event.connect(
+            lambda ev: self._ui.invoke(lambda e=ev: self._on_login_event(e))
+        )
 
         self._login_view.ui.login_btn.clicked.connect(self.login)
         self._login_view.ui.cancel_btn.clicked.connect(self.cancel)
         self._temporary_login_view.ui.verify_btn.clicked.connect(self.verify_otp)
-        self._temporary_login_view.ui.resend_label.linkActivated.connect(self.resend_otp)
+        if hasattr(self._temporary_login_view.ui, "cancel_btn"):
+            self._temporary_login_view.ui.cancel_btn.clicked.connect(self._temporary_login_view.reject)
+        if hasattr(self._temporary_login_view.ui, "resend_btn"):
+            self._temporary_login_view.ui.resend_btn.clicked.connect(self.resend_otp)
+        elif hasattr(self._temporary_login_view.ui, "resend_label"):
+            self._temporary_login_view.ui.resend_label.linkActivated.connect(self.resend_otp)
+
+    def teardown(self) -> None:
+        if hasattr(self, "_login_view") and self._login_view is not None:
+            self._login_view.close_screen()
+        super().teardown()
 
     # ------------------------------------------------------------------ helpers
 
     def _show_error(self, e: Exception):
-        self._message_box.error(str(e), parent=self._login_view)
+        if hasattr(self._login_view, "set_busy"):
+            self._login_view.set_busy(False)
+        if hasattr(self._login_view, "set_error"):
+            self._login_view.set_error(str(e))
+        else:
+            self._message_box.error(str(e), parent=self._login_view, block=True)
 
     @property
     def _admin_usernames(self) -> set[str]:
@@ -89,9 +110,11 @@ class LoginCtrl(BaseController):
     def _validate_booking(self, booking_code: str) -> Booking:
         """Read-only: the backend decides (approved, this computer's bench, inside the window) and
         answers every refusal the same way, so no reason is available."""
+        if len(booking_code) > 64:
+            raise ValueError("Booking code is too long.")
         try:
             booking = self._backend_model.validate_booking(booking_code)
-        except LookupError:
+        except (LookupError, ValidationFailed):
             raise PermissionError(
                 "This booking code cannot be used on this computer now.\n"
                 "Check the code, that the booking is approved, and its start time."
@@ -135,7 +158,20 @@ class LoginCtrl(BaseController):
         self.bus_emit("session:start", (info, booking))
 
     def _send_otp_async(self, username: str) -> None:
-        threading.Thread(target=self._otp_manager.send_otp, args=(username,), daemon=True).start()
+        def _worker():
+            try:
+                self._otp_manager.send_otp(username)
+            except Exception as exc:
+                self._logger.warning(f"[Login] OTP delivery failed for {username}: {exc}")
+                self._ui.invoke(
+                    lambda: self._temporary_login_view.set_error(
+                        "Could not deliver verification code. Try Resend or contact an administrator."
+                    )
+                    if hasattr(self._temporary_login_view, "set_error")
+                    else None
+                )
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _any_service_reachable(self) -> bool:
         for check in (self._backend_model.check_alive, self._gateway_model.check_alive):
@@ -152,6 +188,10 @@ class LoginCtrl(BaseController):
         self._login_event = event
         if event in (LoginEvent.REMOTE_LOGIN, LoginEvent.SCREEN_LOGIN):
             self._logger.info(f"[Login] OS event {event.value}")
+            if self._pending.is_logged_in:
+                self._pending.is_logged_in = False
+                self.bus_emit("session:end")
+            self._main_window_view.set_admin_enabled(False)
             self._login_view.show_screen()
         elif event in (LoginEvent.REMOTE_LOGOUT, LoginEvent.SCREEN_LOGOUT):
             self._logger.info(f"[Login] OS event {event.value}")
@@ -169,28 +209,42 @@ class LoginCtrl(BaseController):
     @slot_guard(on_exception=_show_error)
     def login(self):
         text = (self._login_view.get_login_input() or "").strip()
+        if not text:
+            raise ValueError("Enter a booking code or your username.")
         self._pending = _PendingLogin()
-        self._main_window_view.set_admin_enabled(True)
+        if hasattr(self._login_view, "set_error"):
+            self._login_view.set_error("")
+        if hasattr(self._login_view, "set_busy"):
+            self._login_view.set_busy(True, "Signing in...")
+        try:
+            booking_code = parse_booking_code(text)
+            if booking_code:
+                booking = self._validate_booking(booking_code)
+                user = self._lookup_user(booking.booked_for)
+                booking = self._check_in(booking_code)
+                self._complete_login(user, booking)
+                return
 
-        booking_code = parse_booking_code(text)
-        if booking_code:
-            booking = self._validate_booking(booking_code)
-            user = self._lookup_user(booking.booked_for)
-            booking = self._check_in(booking_code)
-            self._complete_login(user, booking)
-            return
-
-        user = self._lookup_user(text.lower())
-        self._pending.user = user
-        if self._any_service_reachable():
-            self._otp_manager.cleanup_expired()
-            self._send_otp_async(user.username)
-            self._temporary_login_view.clear_otp()
-            self._temporary_login_view.exec()
-            return
-        # Offline: Lab Mango cannot send a code, so the login is accepted without one.
-        self._logger.warning(f"[Login] Offline login without OTP for {user.username}")
-        self._complete_login(user, None)
+            user = self._lookup_user(text.lower())
+            self._pending.user = user
+            if self._any_service_reachable():
+                self._otp_manager.cleanup_expired()
+                self._send_otp_async(user.username)
+                self._temporary_login_view.clear_otp()
+                if hasattr(self._login_view, "set_busy"):
+                    self._login_view.set_busy(False)
+                self._temporary_login_view.exec()
+                return
+            # Offline: Lab Mango cannot send a code, so non-admin temporary login is accepted without one.
+            if user.username in self._admin_usernames:
+                raise ConnectionError(
+                    "Administrator login requires a reachable backend or service gateway to verify OTP."
+                )
+            self._logger.warning(f"[Login] Offline login without OTP for {user.username}")
+            self._complete_login(user, None)
+        finally:
+            if hasattr(self._login_view, "set_busy"):
+                self._login_view.set_busy(False)
 
     @slot_guard(on_exception=_show_error)
     def verify_otp(self):
@@ -198,11 +252,21 @@ class LoginCtrl(BaseController):
         if user is None:
             raise ValueError("Start the login again.")
         otp = self._temporary_login_view.get_otp()
-        master_code = self._gateway_model.otp_master_code
-        if not ((master_code and otp == master_code) or self._otp_manager.validate_otp(user.username, otp)):
-            self._message_box.error("Invalid code. Please try again.", parent=self._temporary_login_view)
+        if len(otp) != 6:
+            if hasattr(self._temporary_login_view, "set_error"):
+                self._temporary_login_view.set_error("Enter the 6-digit verification code.")
+            else:
+                self._message_box.error("Enter the 6-digit verification code.", parent=self._temporary_login_view, block=True)
             return
-        self._temporary_login_view.close()
+        master_code = self._gateway_model.otp_master_code
+        master_match = bool(master_code) and hmac.compare_digest(str(otp), str(master_code))
+        if not (master_match or self._otp_manager.validate_otp(user.username, otp)):
+            if hasattr(self._temporary_login_view, "set_error"):
+                self._temporary_login_view.set_error("Invalid or expired verification code. Please try again.")
+            else:
+                self._message_box.error("Invalid code. Please try again.", parent=self._temporary_login_view, block=True)
+            return
+        self._temporary_login_view.accept()
         self._complete_login(user, None)
 
     @slot_guard(on_exception=_show_error)
@@ -210,6 +274,8 @@ class LoginCtrl(BaseController):
         if self._pending.user is None:
             raise ValueError("Start the login again.")
         self._send_otp_async(self._pending.user.username)
+        if hasattr(self._temporary_login_view, "start_resend_cooldown"):
+            self._temporary_login_view.start_resend_cooldown(30)
 
     @slot_guard(on_exception=_show_error)
     def cancel(self):

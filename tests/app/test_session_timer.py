@@ -65,3 +65,20 @@ def test_booking_is_rechecked_every_five_minutes_only():
     assert backend.calls == 0
     timer.run()
     assert backend.calls == 1
+
+
+def test_short_session_under_sixty_seconds_emits_one_minute_before_expiring():
+    timer = SessionTimer(FakeBackend(None))
+    events = record(timer)
+    timer.start(session(code=None), temporary_duration=timedelta(seconds=45))
+    timer.run()
+    assert events["minutes"] == [1] and events["expired"] == 0
+
+
+def test_minute_boundary_does_not_repeat_the_same_minute():
+    timer = SessionTimer(FakeBackend(None))
+    events = record(timer)
+    timer.start(session(code=None), temporary_duration=timedelta(seconds=125))
+    timer.run()
+    timer.run()
+    assert events["minutes"] == [3]

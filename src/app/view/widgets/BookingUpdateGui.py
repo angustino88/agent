@@ -16,7 +16,8 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
 from PySide6.QtWidgets import (QApplication, QComboBox, QDateTimeEdit, QDialog,
-    QGroupBox, QLabel, QPushButton, QSizePolicy,
+    QFormLayout, QFrame, QHBoxLayout, QLabel,
+    QPushButton, QSizePolicy, QSpacerItem, QVBoxLayout,
     QWidget)
 from qt_embedded import resources
 
@@ -24,47 +25,94 @@ class Ui_BookingUpdateDialog(object):
     def setupUi(self, BookingUpdateDialog):
         if not BookingUpdateDialog.objectName():
             BookingUpdateDialog.setObjectName(u"BookingUpdateDialog")
-        BookingUpdateDialog.resize(327, 213)
+        BookingUpdateDialog.resize(410, 260)
+        BookingUpdateDialog.setMinimumSize(QSize(380, 235))
         icon = QIcon()
         icon.addFile(u":/icons/schedule.svg", QSize(), QIcon.Mode.Normal, QIcon.State.Off)
         BookingUpdateDialog.setWindowIcon(icon)
-        self.groupBox = QGroupBox(BookingUpdateDialog)
-        self.groupBox.setObjectName(u"groupBox")
-        self.groupBox.setGeometry(QRect(10, 10, 311, 151))
-        self.to_datetime_edit = QDateTimeEdit(self.groupBox)
-        self.to_datetime_edit.setObjectName(u"to_datetime_edit")
-        self.to_datetime_edit.setGeometry(QRect(110, 70, 194, 24))
-        self.to_datetime_edit.setFrame(True)
-        self.to_datetime_edit.setCalendarPopup(True)
-        self.label_6 = QLabel(self.groupBox)
+        self.root_layout = QVBoxLayout(BookingUpdateDialog)
+        self.root_layout.setSpacing(14)
+        self.root_layout.setObjectName(u"root_layout")
+        self.root_layout.setContentsMargins(18, 16, 18, 16)
+        self.title_label = QLabel(BookingUpdateDialog)
+        self.title_label.setObjectName(u"title_label")
+
+        self.root_layout.addWidget(self.title_label)
+
+        self.form_card = QFrame(BookingUpdateDialog)
+        self.form_card.setObjectName(u"form_card")
+        self.form_layout = QFormLayout(self.form_card)
+        self.form_layout.setObjectName(u"form_layout")
+        self.form_layout.setLabelAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignTrailing|Qt.AlignmentFlag.AlignVCenter)
+        self.form_layout.setHorizontalSpacing(12)
+        self.form_layout.setVerticalSpacing(10)
+        self.form_layout.setContentsMargins(16, 14, 16, 14)
+        self.label_8 = QLabel(self.form_card)
+        self.label_8.setObjectName(u"label_8")
+
+        self.form_layout.setWidget(0, QFormLayout.ItemRole.LabelRole, self.label_8)
+
+        self.booking_status_combo = QComboBox(self.form_card)
+        self.booking_status_combo.setObjectName(u"booking_status_combo")
+
+        self.form_layout.setWidget(0, QFormLayout.ItemRole.FieldRole, self.booking_status_combo)
+
+        self.label_6 = QLabel(self.form_card)
         self.label_6.setObjectName(u"label_6")
-        self.label_6.setGeometry(QRect(10, 35, 101, 16))
-        self.label_7 = QLabel(self.groupBox)
-        self.label_7.setObjectName(u"label_7")
-        self.label_7.setGeometry(QRect(10, 75, 101, 16))
-        self.from_datetime_edit = QDateTimeEdit(self.groupBox)
+
+        self.form_layout.setWidget(1, QFormLayout.ItemRole.LabelRole, self.label_6)
+
+        self.from_datetime_edit = QDateTimeEdit(self.form_card)
         self.from_datetime_edit.setObjectName(u"from_datetime_edit")
         self.from_datetime_edit.setEnabled(False)
-        self.from_datetime_edit.setGeometry(QRect(110, 30, 194, 24))
         self.from_datetime_edit.setCalendarPopup(True)
-        self.booking_status_combo = QComboBox(self.groupBox)
-        self.booking_status_combo.setObjectName(u"booking_status_combo")
-        self.booking_status_combo.setGeometry(QRect(110, 110, 111, 24))
-        self.label_8 = QLabel(self.groupBox)
-        self.label_8.setObjectName(u"label_8")
-        self.label_8.setGeometry(QRect(10, 112, 101, 16))
-        self.update_btn = QPushButton(BookingUpdateDialog)
-        self.update_btn.setObjectName(u"update_btn")
-        self.update_btn.setGeometry(QRect(170, 170, 71, 31))
-        font = QFont()
-        font.setBold(True)
-        self.update_btn.setFont(font)
-        self.update_btn.setStyleSheet(u"")
+
+        self.form_layout.setWidget(1, QFormLayout.ItemRole.FieldRole, self.from_datetime_edit)
+
+        self.label_7 = QLabel(self.form_card)
+        self.label_7.setObjectName(u"label_7")
+
+        self.form_layout.setWidget(2, QFormLayout.ItemRole.LabelRole, self.label_7)
+
+        self.to_datetime_edit = QDateTimeEdit(self.form_card)
+        self.to_datetime_edit.setObjectName(u"to_datetime_edit")
+        self.to_datetime_edit.setCalendarPopup(True)
+
+        self.form_layout.setWidget(2, QFormLayout.ItemRole.FieldRole, self.to_datetime_edit)
+
+
+        self.root_layout.addWidget(self.form_card)
+
+        self.validation_label = QLabel(BookingUpdateDialog)
+        self.validation_label.setObjectName(u"validation_label")
+        self.validation_label.setWordWrap(True)
+
+        self.root_layout.addWidget(self.validation_label)
+
+        self.button_row = QHBoxLayout()
+        self.button_row.setSpacing(8)
+        self.button_row.setObjectName(u"button_row")
+        self.btn_spacer = QSpacerItem(40, 20, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.button_row.addItem(self.btn_spacer)
+
         self.cancel_btn = QPushButton(BookingUpdateDialog)
         self.cancel_btn.setObjectName(u"cancel_btn")
-        self.cancel_btn.setGeometry(QRect(250, 170, 71, 31))
-        self.cancel_btn.setFont(font)
-        self.cancel_btn.setStyleSheet(u"")
+        self.cancel_btn.setAutoDefault(False)
+
+        self.button_row.addWidget(self.cancel_btn)
+
+        self.update_btn = QPushButton(BookingUpdateDialog)
+        self.update_btn.setObjectName(u"update_btn")
+
+        self.button_row.addWidget(self.update_btn)
+
+
+        self.root_layout.addLayout(self.button_row)
+
+        QWidget.setTabOrder(self.booking_status_combo, self.to_datetime_edit)
+        QWidget.setTabOrder(self.to_datetime_edit, self.update_btn)
+        QWidget.setTabOrder(self.update_btn, self.cancel_btn)
 
         self.retranslateUi(BookingUpdateDialog)
 
@@ -75,14 +123,23 @@ class Ui_BookingUpdateDialog(object):
     # setupUi
 
     def retranslateUi(self, BookingUpdateDialog):
-        BookingUpdateDialog.setWindowTitle(QCoreApplication.translate("BookingUpdateDialog", u"Booking Update", None))
-        self.groupBox.setTitle(QCoreApplication.translate("BookingUpdateDialog", u"Booking Info", None))
-        self.to_datetime_edit.setDisplayFormat(QCoreApplication.translate("BookingUpdateDialog", u"M/d/yyyy HH:mm", None))
-        self.label_6.setText(QCoreApplication.translate("BookingUpdateDialog", u"From datetime:", None))
-        self.label_7.setText(QCoreApplication.translate("BookingUpdateDialog", u"To datetime:", None))
-        self.from_datetime_edit.setDisplayFormat(QCoreApplication.translate("BookingUpdateDialog", u"M/d/yyyy HH:mm", None))
-        self.label_8.setText(QCoreApplication.translate("BookingUpdateDialog", u"Status", None))
-        self.update_btn.setText(QCoreApplication.translate("BookingUpdateDialog", u"Update", None))
+        BookingUpdateDialog.setWindowTitle(QCoreApplication.translate("BookingUpdateDialog", u"Update Booking", None))
+        self.title_label.setText(QCoreApplication.translate("BookingUpdateDialog", u"Update Booking", None))
+        self.title_label.setProperty(u"role", QCoreApplication.translate("BookingUpdateDialog", u"dialog-title", None))
+        self.form_card.setProperty(u"role", QCoreApplication.translate("BookingUpdateDialog", u"card", None))
+        self.label_8.setText(QCoreApplication.translate("BookingUpdateDialog", u"Action", None))
+        self.label_8.setProperty(u"role", QCoreApplication.translate("BookingUpdateDialog", u"hint", None))
+        self.label_6.setText(QCoreApplication.translate("BookingUpdateDialog", u"Starts at", None))
+        self.label_6.setProperty(u"role", QCoreApplication.translate("BookingUpdateDialog", u"hint", None))
+        self.from_datetime_edit.setDisplayFormat(QCoreApplication.translate("BookingUpdateDialog", u"yyyy-MM-dd HH:mm", None))
+        self.label_7.setText(QCoreApplication.translate("BookingUpdateDialog", u"Ends at", None))
+        self.label_7.setProperty(u"role", QCoreApplication.translate("BookingUpdateDialog", u"hint", None))
+        self.to_datetime_edit.setDisplayFormat(QCoreApplication.translate("BookingUpdateDialog", u"yyyy-MM-dd HH:mm", None))
+        self.validation_label.setText("")
+        self.validation_label.setProperty(u"role", QCoreApplication.translate("BookingUpdateDialog", u"error-text", None))
         self.cancel_btn.setText(QCoreApplication.translate("BookingUpdateDialog", u"Cancel", None))
+        self.cancel_btn.setProperty(u"variant", QCoreApplication.translate("BookingUpdateDialog", u"secondary", None))
+        self.update_btn.setText(QCoreApplication.translate("BookingUpdateDialog", u"Apply", None))
+        self.update_btn.setProperty(u"variant", QCoreApplication.translate("BookingUpdateDialog", u"primary", None))
     # retranslateUi
 

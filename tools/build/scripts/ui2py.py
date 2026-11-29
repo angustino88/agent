@@ -37,15 +37,23 @@ def pach_resource_import(py_file, target_import):
 
     if not replaced:
         insert_index = 0
+        seen_import = False
         for i, line in enumerate(lines):
-            if line.startswith("import") or line.startswith("from "):
+            stripped = line.strip()
+            if stripped.startswith("import ") or stripped.startswith("from "):
+                seen_import = True
                 insert_index = i + 1
-            else:
-                break
+            elif seen_import and stripped and not stripped.startswith("(") and not stripped.endswith(")"):
+                # Stop once we pass the top import block (handle multi-line parenthesized imports)
+                if not line.startswith((" ", "\t")):
+                    break
+            elif seen_import and line.startswith((" ", "\t")):
+                insert_index = i + 1
         lines.insert(insert_index, target + "\n")
 
     with open(py_file, 'w', encoding='utf-8') as f:
         f.writelines(lines)
+
 
 def main():
     if len(sys.argv) < 4:
@@ -63,7 +71,7 @@ def main():
     if os.path.isdir(UI_INPUT_PATH):
         print(f"Source directory: {os.path.abspath(UI_INPUT_PATH)}")
         error_occurred = False
-        for filename in os.listdir(UI_INPUT_PATH):
+        for filename in sorted(os.listdir(UI_INPUT_PATH)):
             if filename.endswith(".ui"):
                 ui_file = os.path.join(UI_INPUT_PATH, filename)
                 py_file = os.path.join(PY_OUTPUT_DIR, os.path.splitext(filename)[0] + ".py")
@@ -77,8 +85,9 @@ def main():
                     if RESOURCE_IMPORT != "":
                         pach_resource_import(py_file, RESOURCE_IMPORT)
         print("===========================================")
-        if not error_occurred:
-            print("All .ui files have been converted.")
+        if error_occurred:
+            sys.exit(1)
+        print("All .ui files have been converted.")
     elif os.path.isfile(UI_INPUT_PATH):
         print(f"Input file: {os.path.abspath(UI_INPUT_PATH)}")
         py_file = os.path.join(PY_OUTPUT_DIR, os.path.splitext(os.path.basename(UI_INPUT_PATH))[0] + ".py")
@@ -87,12 +96,14 @@ def main():
         result = subprocess.run([PYUIC_EXE, UI_INPUT_PATH, "-o", py_file])
         if result.returncode != 0:
             print(f"❌ ERROR: Conversion failed for {os.path.basename(UI_INPUT_PATH)}")
-        else:
-            if RESOURCE_IMPORT != "":
-                pach_resource_import(py_file, RESOURCE_IMPORT)
-            print(f"Successfully converted {UI_INPUT_PATH} to {py_file}")
+            sys.exit(1)
+        if RESOURCE_IMPORT != "":
+            pach_resource_import(py_file, RESOURCE_IMPORT)
+        print(f"Successfully converted {UI_INPUT_PATH} to {py_file}")
     else:
         print(f"❌ ERROR: Path '{UI_INPUT_PATH}' not found.")
+        sys.exit(1)
+
 
 if __name__ == "__main__":
     main()

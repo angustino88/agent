@@ -108,10 +108,14 @@ def cmd_enroll(args: argparse.Namespace) -> int:
         print(f"Enrollment failed: {error.args[0]}", file=sys.stderr)
         return EXIT_CONFLICT
     except errors.EnrollmentRejected as error:
-        # The backend answers 400 for both bad grant and bad proof; a locally made proof is
-        # correct by construction, so 400 almost always means the grant.
+        if error.code == "invalid_proof" or (not error.code and "proof" in str(error).lower()):
+            print(f"Enrollment rejected (key proof invalid): {error}", file=sys.stderr)
+            return EXIT_PROOF
+        if error.code == "invalid_request":
+            print(f"Enrollment rejected (invalid request): {error}", file=sys.stderr)
+            return EXIT_ERROR
         print(f"Enrollment rejected (grant invalid, expired or used): {error}", file=sys.stderr)
-        return EXIT_GRANT if "proof" not in str(error).lower() else EXIT_PROOF
+        return EXIT_GRANT
     except errors.EnrollmentConflict as error:
         print(f"Enrollment conflict: {error}", file=sys.stderr)
         return EXIT_CONFLICT

@@ -486,15 +486,25 @@ class WidgetConsole(BaseLogger):
 # ============================================================
 class MessageBoxConsole(BaseLogger):
     ICONS = {
-        logging.INFO: QMessageBox.Information,
-        logging.WARNING: QMessageBox.Warning,
-        logging.ERROR: QMessageBox.Critical,
-        logging.CRITICAL: QMessageBox.Critical
+        logging.INFO: QMessageBox.Icon.Information,
+        logging.WARNING: QMessageBox.Icon.Warning,
+        logging.ERROR: QMessageBox.Icon.Critical,
+        logging.CRITICAL: QMessageBox.Icon.Critical,
     }
 
     def __init__(self, parent=None, logger: logging.Logger = None, formatter: str = None):
         super().__init__(logger, formatter)
         self._parent = parent
+        self._active_boxes: set[QMessageBox] = set()
+
+    def _show_box(self, box: QMessageBox, *, block: bool) -> None:
+        box.setWindowFlags(box.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
+        if block:
+            box.exec()
+            return
+        self._active_boxes.add(box)
+        box.finished.connect(lambda _res, b=box: self._active_boxes.discard(b))
+        box.open()
 
     def log(self,
             msg: object,
@@ -508,24 +518,23 @@ class MessageBoxConsole(BaseLogger):
         s = str(msg)
         formatted = self._format_message(s, level)
         self._log_to_python(s, level, exception)
-        icon = icon or self.ICONS.get(level, QMessageBox.Information)
+        icon = icon or self.ICONS.get(level, QMessageBox.Icon.Information)
         parent_widget = parent if parent is not None else self._parent
         box = QMessageBox(icon, title, formatted, parent=parent_widget)
-        box.setWindowFlags(box.windowFlags() | Qt.WindowStaysOnTopHint)
-        box.exec() if block else box.open()
+        self._show_box(box, block=block)
 
     # Convenience
     def info(self, msg: object, title: str = "Info", parent=None, **k):
-        self.log(msg, level=logging.INFO, title=title, icon=QMessageBox.Information, parent=parent, **k)
+        self.log(msg, level=logging.INFO, title=title, icon=QMessageBox.Icon.Information, parent=parent, **k)
 
     def debug(self, msg: object, title: str = "Debug", parent=None, **k):
-        self.log(msg, level=logging.DEBUG, title=title, icon=QMessageBox.Information, parent=parent, **k)
+        self.log(msg, level=logging.DEBUG, title=title, icon=QMessageBox.Icon.Information, parent=parent, **k)
 
     def warning(self, msg: object, title: str = "Warning", parent=None, **k):
-        self.log(msg, level=logging.WARNING, title=title, icon=QMessageBox.Warning, parent=parent, **k)
+        self.log(msg, level=logging.WARNING, title=title, icon=QMessageBox.Icon.Warning, parent=parent, **k)
 
     def error(self, msg: object, title: str = "Error", parent=None, **k):
-        self.log(msg, level=logging.ERROR, title=title, icon=QMessageBox.Critical, parent=parent, **k)
+        self.log(msg, level=logging.ERROR, title=title, icon=QMessageBox.Icon.Critical, parent=parent, **k)
 
     def exception(self, msg: object, title: str = "Exception", parent=None, **k):
         exc = k.pop("exc", None)
@@ -537,11 +546,10 @@ class MessageBoxConsole(BaseLogger):
             tb_text = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)).rstrip()
             formatted = self._format_message(f"{msg}\n{tb_text}", logging.ERROR)
             self._log_to_python(str(msg), logging.ERROR, (type(exc), exc, exc.__traceback__))
-            icon = QMessageBox.Critical
+            icon = QMessageBox.Icon.Critical
             parent_widget = parent if parent is not None else self._parent
             box = QMessageBox(icon, title, formatted, parent=parent_widget)
-            box.setWindowFlags(box.windowFlags() | Qt.WindowStaysOnTopHint)
-            box.exec() if k.get("block", False) else box.open()
+            self._show_box(box, block=bool(k.get("block", False)))
             return
 
-        self.log(msg, level=logging.ERROR, exception=True, title=title, icon=QMessageBox.Critical, parent=parent, **k)
+        self.log(msg, level=logging.ERROR, exception=True, title=title, icon=QMessageBox.Icon.Critical, parent=parent, **k)

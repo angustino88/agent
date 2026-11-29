@@ -54,7 +54,9 @@ class SafetyPolicy:
 
     @staticmethod
     def _norm(path: str) -> str:
-        return os.path.normcase(os.path.normpath(path))
+        # Resolve symlinks/junctions when the path exists on this OS so links cannot escape allowed roots.
+        resolved = os.path.realpath(path) if os.path.isabs(path) else os.path.normpath(path)
+        return os.path.normcase(os.path.normpath(resolved))
 
     def check_path(self, path: str) -> str:
         if not path or "\x00" in path:
@@ -103,13 +105,21 @@ def read_file(probe: Probe, policy: SafetyPolicy) -> bytes:
     path = policy.check_path(probe.path)
     if not os.path.isfile(path):
         raise ProbeUnavailable(f"{os.path.basename(path)} not found")
-    if os.path.getsize(path) > MAX_OUTPUT_BYTES:
+    try:
+        if os.path.getsize(path) > MAX_OUTPUT_BYTES:
+            raise ProbeFailed("output_too_large", "file exceeds 4 MiB")
+        with open(path, "rb") as handle:
+            data = handle.read(MAX_OUTPUT_BYTES + 1)
+    except OSError as error:
+        raise ProbeFailed("read_failed", type(error).__name__) from None
+    if len(data) > MAX_OUTPUT_BYTES:
         raise ProbeFailed("output_too_large", "file exceeds 4 MiB")
-    with open(path, "rb") as handle:
-        return handle.read(MAX_OUTPUT_BYTES + 1)
+    return data
 
 
-def read_registry(probe: Probe, _policy: SafetyPolicy) -> dict[str, str]:
+def read_registry(probe: Probe, policy: SafetyPolicy) -> dict[str, str]:
+    if not policy.allow_configured_paths:
+        raise ProbeRejected("untrusted_connection", "registry probes need a TLS-verified backend connection")
     try:
         import winreg  # Windows only
     except ImportError:

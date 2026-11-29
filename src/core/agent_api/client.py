@@ -13,10 +13,12 @@ from __future__ import annotations
 import json
 import threading
 import time
+import urllib.parse
 import uuid
-from typing import Any, Callable, Iterable, Optional
+from typing import Any, Callable, Iterable, Mapping, Optional
 
 import requests
+from requests.structures import CaseInsensitiveDict
 
 from . import errors
 from .identity import AgentIdentity
@@ -60,10 +62,10 @@ _ERROR_BY_STATUS: dict[int, type[errors.AgentApiError]] = {
 class ApiResult:
     __slots__ = ("status", "data", "headers")
 
-    def __init__(self, status: int, data: Any, headers: dict[str, str]):
+    def __init__(self, status: int, data: Any, headers: Mapping[str, str]):
         self.status = status
         self.data = data
-        self.headers = headers
+        self.headers = CaseInsensitiveDict(headers)
 
 
 class AgentApiClient:
@@ -87,6 +89,7 @@ class AgentApiClient:
         self._timeout = timeout
         self._verify = verify
         self._session = session or requests.Session()
+        self._owns_session = session is None
         self._logger = logger
         self._clock = clock
         self._lock = threading.Lock()
@@ -95,32 +98,45 @@ class AgentApiClient:
 
     @property
     def base_url(self) -> str:
-        return self._base_url
+        with self._lock:
+            return self._base_url
 
     @base_url.setter
     def base_url(self, value: str) -> None:
-        self._base_url = (value or "").rstrip("/")
+        with self._lock:
+            self._base_url = (value or "").rstrip("/")
 
     @property
     def verify(self) -> bool | str:
-        return self._verify
+        with self._lock:
+            return self._verify
 
     @verify.setter
     def verify(self, value: bool | str) -> None:
-        self._verify = value
+        with self._lock:
+            self._verify = value
 
     @property
     def identity(self) -> Optional[AgentIdentity]:
-        return self._identity
+        with self._lock:
+            return self._identity
 
     @property
     def is_enrolled(self) -> bool:
-        return bool(self._identity and self._identity.is_enrolled and self._key)
+        with self._lock:
+            return bool(self._identity and self._identity.is_enrolled and self._key)
 
     def set_credentials(self, identity: Optional[AgentIdentity], key: Optional[AgentKey]) -> None:
         with self._lock:
             self._identity = identity
             self._key = key
+
+    def close(self) -> None:
+        if self._owns_session:
+            try:
+                self._session.close()
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------ transport
 
@@ -175,7 +191,10 @@ class AgentApiClient:
         if signed:
             send_headers.update(self._signed_headers(method, path, body))
 
-        url = f"{self._base_url}{path}"
+        with self._lock:
+            base_url = self._base_url
+            verify = self._verify
+        url = f"{base_url}{path}"
         started = time.monotonic()
         try:
             response = self._session.request(
@@ -184,7 +203,7 @@ class AgentApiClient:
                 data=body if body else None,
                 headers=send_headers,
                 timeout=timeout or self._timeout,
-                verify=self._verify,
+                verify=verify,
                 allow_redirects=False,
             )
         except requests.RequestException as error:
@@ -200,20 +219,20 @@ class AgentApiClient:
                 payload = response.json()
             except ValueError:
                 payload = None
-        result_headers = dict(response.headers)
+        result_headers = CaseInsensitiveDict(response.headers)
         if response.status_code in tuple(expected):
             data = payload.get("data", payload) if isinstance(payload, dict) else payload
             return ApiResult(response.status_code, data, result_headers)
         raise self._error(method, path, response.status_code, payload, result_headers)
 
     @staticmethod
-    def _error(method: str, path: str, status: int, payload: Any, headers: dict[str, str]) -> errors.AgentApiError:
+    def _error(method: str, path: str, status: int, payload: Any, headers: Mapping[str, str]) -> errors.AgentApiError:
         body = payload.get("error") if isinstance(payload, dict) else None
         body = body if isinstance(body, dict) else {}
         code = str(body.get("code", "") or "")
         message = str(body.get("message", "") or "") or f"{method} {path} failed"
         retry_after: Optional[float] = None
-        if status == 429:
+        if status in (429, 503):
             try:
                 retry_after = float(headers.get("Retry-After", ""))
             except ValueError:
@@ -326,10 +345,11 @@ class AgentApiClient:
 
     def report_license_check(self, check_key: str, body: dict, idempotency_key: str | uuid.UUID) -> dict:
         """One run of one check; reuse ``idempotency_key`` when retrying the same run."""
+        safe_key = urllib.parse.quote(check_key, safe="")
         return (
             self.request(
                 "POST",
-                f"{PATH_LICENSE_CHECKS}/{check_key}/actions/report",
+                f"{PATH_LICENSE_CHECKS}/{safe_key}/actions/report",
                 json_body=body,
                 headers={"Idempotency-Key": str(idempotency_key)},
                 expected=(200, 201),

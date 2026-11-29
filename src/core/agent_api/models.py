@@ -106,10 +106,10 @@ class MonitoringPolicy:
     def from_data(cls, data: dict, etag: str = "") -> "MonitoringPolicy":
         expected = data.get("expected_devices") or ()
         return cls(
-            generation_key=str(data.get("generation_key", "")),
-            max_devices=int(data.get("max_devices", 0)),
-            max_body_bytes=int(data.get("max_body_bytes", 0)),
-            freshness_seconds=int(data.get("freshness_seconds", 0)),
+            generation_key=str(data.get("generation_key", "") or ""),
+            max_devices=int(data.get("max_devices") or 0),
+            max_body_bytes=int(data.get("max_body_bytes") or 0),
+            freshness_seconds=int(data.get("freshness_seconds") or 0),
             interface_names=tuple(data.get("interface_names") or ()),
             etag=etag,
             expected_devices=tuple(item for item in expected if isinstance(item, dict)),
