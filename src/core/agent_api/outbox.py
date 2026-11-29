@@ -11,12 +11,15 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from pathlib import Path
 from typing import Any, Optional
 
 from . import errors
 from .client import AgentApiClient
 from .identity import atomic_write
+
+_MAX_QUARANTINE_FILES = 5
 
 
 class SessionLogOutbox:
@@ -27,6 +30,27 @@ class SessionLogOutbox:
         self._lock = threading.Lock()
         self._flush_lock = threading.Lock()
         self.dropped = 0
+
+    def _quarantine_corrupt(self) -> None:
+        """Move a corrupt outbox file aside for post-mortem inspection (bounded retention)."""
+        stamp = int(time.time() * 1000)
+        target = self._path.with_name(f"{self._path.name}.corrupt.{stamp}")
+        try:
+            os.replace(self._path, target)
+        except OSError:
+            return
+        try:
+            existing = sorted(
+                self._path.parent.glob(f"{self._path.name}.corrupt.*"),
+                key=lambda p: p.stat().st_mtime,
+            )
+            for stale in existing[:-_MAX_QUARANTINE_FILES]:
+                try:
+                    stale.unlink()
+                except OSError:
+                    pass
+        except OSError:
+            pass
 
     def _read(self) -> list[dict]:
         try:
@@ -39,7 +63,8 @@ class SessionLogOutbox:
         try:
             data = json.loads(raw)
         except ValueError as error:
-            self._log("warning", f"[SessionLogOutbox] corrupt outbox JSON in {self._path}; resetting: {error}")
+            self._log("warning", f"[SessionLogOutbox] corrupt outbox JSON in {self._path}; quarantining: {error}")
+            self._quarantine_corrupt()
             return []
         return [e for e in data if isinstance(e, dict) and e.get("event_key")] if isinstance(data, list) else []
 
@@ -54,6 +79,17 @@ class SessionLogOutbox:
     def pending(self) -> list[dict]:
         with self._lock:
             return self._read()
+
+    def count(self) -> int:
+        return len(self.pending())
+
+    def quarantined_count(self) -> int:
+        if not self._path.parent.exists():
+            return 0
+        try:
+            return sum(1 for _ in self._path.parent.glob(f"{self._path.name}.corrupt.*"))
+        except OSError:
+            return 0
 
     def add(self, entry: dict) -> None:
         with self._lock:

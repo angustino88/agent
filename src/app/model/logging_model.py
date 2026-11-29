@@ -9,6 +9,7 @@ from typing import Optional
 from src.utils.path import PathUtil
 from src.mvc.base_model import BaseModel
 from src.app.model.database.session_logger import SessionLogger
+from src.core.runtime.logging_utils import SecretRedactingFilter
 
 _SYS_LOG_MAX_BYTES = 5 * 1024 * 1024
 _SYS_LOG_BACKUP_COUNT = 3
@@ -77,6 +78,7 @@ class LoggingModel(BaseModel):
         else:
             handler = logging.FileHandler(log_file, encoding="utf-8")
         handler.setFormatter(formatter)
+        handler.addFilter(SecretRedactingFilter())
         logger.addHandler(handler)
 
         return logger

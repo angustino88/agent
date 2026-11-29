@@ -57,62 +57,65 @@ def enroll(
 
     backend_url = backend_url.rstrip("/")
     client = client_factory(backend_url, verify=verify, logger=logger)
-    info = client.get_info()
-    missing = [cap for cap in REQUIRED_CAPABILITIES if not info.supports(cap)]
-    if missing:
-        raise errors.AgentApiError(f"Backend does not support: {', '.join(missing)}", code="unsupported_backend")
-    if not info.backend_key:
-        raise errors.AgentApiError("Backend did not report its backend_key.", code="unsupported_backend")
+    try:
+        info = client.get_info()
+        missing = [cap for cap in REQUIRED_CAPABILITIES if not info.supports(cap)]
+        if missing:
+            raise errors.AgentApiError(f"Backend does not support: {', '.join(missing)}", code="unsupported_backend")
+        if not info.backend_key:
+            raise errors.AgentApiError("Backend did not report its backend_key.", code="unsupported_backend")
 
-    existing = store.load()
-    key: Optional[AgentKey] = None
-    if existing is not None and existing.is_enrolled:
-        if existing.agent_uid == agent_uid and existing.backend_key == info.backend_key:
-            raise AlreadyEnrolled("This computer is already enrolled as this agent.", code="already_enrolled")
-        raise AlreadyEnrolled(
-            f"This computer is enrolled as agent {existing.agent_uid} on {existing.backend_key}; unenroll first.",
-            code="already_enrolled",
-        )
-    if existing is not None and existing.agent_uid == agent_uid and existing.backend_key == info.backend_key:
-        key = store.load_key(existing)  # resume an interrupted enrollment with the same key
-    elif existing is not None:
-        store.clear()  # abandoned pending enrollment for another identity/backend
+        existing = store.load()
+        key: Optional[AgentKey] = None
+        if existing is not None and existing.is_enrolled:
+            if existing.agent_uid == agent_uid and existing.backend_key == info.backend_key:
+                raise AlreadyEnrolled("This computer is already enrolled as this agent.", code="already_enrolled")
+            raise AlreadyEnrolled(
+                f"This computer is enrolled as agent {existing.agent_uid} on {existing.backend_key}; unenroll first.",
+                code="already_enrolled",
+            )
+        if existing is not None and existing.agent_uid == agent_uid and existing.backend_key == info.backend_key:
+            key = store.load_key(existing)  # resume an interrupted enrollment with the same key
+        elif existing is not None:
+            store.clear()  # abandoned pending enrollment for another identity/backend
 
-    if key is None:
-        key = AgentKey.generate()
-        store.save_key(agent_uid, key)
-    identity = AgentIdentity(
-        agent_uid=agent_uid,
-        backend_url=backend_url,
-        backend_key=info.backend_key,
-        key_storage=store.key_store.storage_tier,
-        public_key_sha256=key.public_key_sha256,
-        state=IdentityState.PENDING,
-        agent_version=agent_version,
-    )
-    store.save(identity)
-
-    proof = key.sign(
-        enrollment_message(
-            backend_id=info.backend_key,
+        if key is None:
+            key = AgentKey.generate()
+            store.save_key(agent_uid, key)
+        identity = AgentIdentity(
             agent_uid=agent_uid,
-            grant=grant,
-            public_key_der=key.public_key_der,
+            backend_url=backend_url,
+            backend_key=info.backend_key,
+            key_storage=store.key_store.storage_tier,
+            public_key_sha256=key.public_key_sha256,
+            state=IdentityState.PENDING,
+            agent_version=agent_version,
         )
-    )
-    enrolled = client.enroll(
-        grant=grant,
-        public_key=key.public_key_b64url,
-        proof=proof,
-        key_storage=identity.key_storage,
-        agent_version=agent_version,
-        fingerprint=fingerprint,
-    )
-    if enrolled.agent_uid and enrolled.agent_uid != agent_uid:
-        raise errors.AgentApiError("Backend enrolled a different agent UID.", code="identity_mismatch")
-    identity = identity.enrolled(enrolled.enrolled_at)
-    store.save(identity)
-    return identity
+        store.save(identity)
+
+        proof = key.sign(
+            enrollment_message(
+                backend_id=info.backend_key,
+                agent_uid=agent_uid,
+                grant=grant,
+                public_key_der=key.public_key_der,
+            )
+        )
+        enrolled = client.enroll(
+            grant=grant,
+            public_key=key.public_key_b64url,
+            proof=proof,
+            key_storage=identity.key_storage,
+            agent_version=agent_version,
+            fingerprint=fingerprint,
+        )
+        if enrolled.agent_uid and enrolled.agent_uid != agent_uid:
+            raise errors.AgentApiError("Backend enrolled a different agent UID.", code="identity_mismatch")
+        identity = identity.enrolled(enrolled.enrolled_at)
+        store.save(identity)
+        return identity
+    finally:
+        client.close()
 
 
 def load_credentials(store: IdentityStore) -> tuple[Optional[AgentIdentity], Optional[AgentKey]]:

@@ -16,8 +16,9 @@ class BuildConfig:
     APP_DISPLAY_NAME = 'Lab Mango'
 
     #=========================================
-    # NuGet / Chocolatey package metadata
+    # Windows Service & NuGet / Chocolatey package metadata
     #=========================================
+    SERVICE_NAME = 'LabMangoAgent'
     NUGET_PACKAGE_ID = 'labmango'
     NUGET_AUTHORS = 'uah2hc'
     NUGET_DESCRIPTION = (

@@ -5,13 +5,53 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 jobs:
+  core-linux:
+    name: Core, Runtime & CLI (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.32"
+      - name: Lint & format check
+        run: |
+          uv run --no-project --python 3.12 --with ruff==0.14.3 ruff check src/app src/core src/agent_cli.py src/main.py tests
+          uv run --no-project --python 3.12 --with ruff==0.14.3 ruff format --check src/core src/agent_cli.py tests
+      - name: Unit tests (Qt-free core, runtime, CLI)
+        run: |
+          uv run --no-project --python 3.12 \
+            --with pytest==8.4.2 \
+            --with cryptography==46.0.7 \
+            --with requests==2.33.1 \
+            --with keyring==25.6.0 \
+            pytest -q tests/agent_api tests/runtime tests/monitoring tests/licensing tests/packaging
+      - name: CLI smoke tests
+        run: |
+          uv run --no-project --python 3.12 \
+            --with cryptography==46.0.7 \
+            --with requests==2.33.1 \
+            --with keyring==25.6.0 \
+            python src/agent_cli.py version --json
+          uv run --no-project --python 3.12 \
+            --with cryptography==46.0.7 \
+            --with requests==2.33.1 \
+            --with keyring==25.6.0 \
+            python src/agent_cli.py --home /tmp/labmango-ci-smoke doctor --offline --json || true
+
   test:
-    # Windows: the target platform, and the shared modules import pywin32 / wmi / pyad.
+    name: Full Suite (Windows)
+    # Windows: the target desktop platform, and shared modules import pywin32 / wmi / pyad.
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -19,7 +59,7 @@ jobs:
           version: "0.11.32"
       - name: Install workspace
         run: uv sync --python 3.12 --all-packages --frozen
-      - name: Lint (agent API, CLI, tests)
+      - name: Lint (agent API, runtime, CLI, app, tests)
         run: |
           uv run ruff check src/app src/core src/agent_cli.py src/main.py tests
           uv run ruff format --check src/core src/agent_cli.py tests

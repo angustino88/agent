@@ -1,119 +1,262 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 
-# ------------------------------
-# Configuration
-# ------------------------------
-$packageName   = '{{APP_NAME}}'
-$appName       = '{{APP_NAME}}'
-$zipFileName   = "$appName-${env:ChocolateyPackageVersion}.zip"
-$installPath   = "C:\Program Files\$appName"
-$exeFileName   = "$appName.exe"
-$createDesktopShortcut = $true
-$noRemoveExisting = $true
+# ============================================================================
+# {{APP_DISPLAY_NAME}} — Chocolatey Install / Upgrade Script (v{{VERSION}})
+#
+# Supported package parameters (--params "'/Key:Value ...'"):
+#   /InstallPath:<dir>    Target directory (default: C:\Program Files\{{APP_NAME}})
+#   /Mode:<mode>          Startup mode: Desktop (default) | Service | Both | None
+#   /Start                Start the Windows Service after install (Service/Both)
+#   /NoDesktopShortcut    Do not create a Public Desktop shortcut
+#   /NoStartMenuShortcut  Do not create a Start Menu shortcut
+#   /NoSetup              Skip running _internal\setup.bat
+#   /KeepExisting         Do not remove old files before extracting (not recommended)
+#   /EnrollUrl:<url>      Optional unattended enrollment server URL
+#   /AgentUid:<uuid>      Optional unattended enrollment agent UID
+#   /Grant:<eg_...>       Optional one-time grant (prefer $env:LABMANGO_AGENT_GRANT)
+#   /CaBundle:<path>      Optional custom CA bundle for enrollment
+#   /Insecure             Allow http:// / skip TLS verification during enrollment
+# ============================================================================
 
-# Allow custom install path via choco params: --params "'/InstallPath:C:\Apps\$appName'"
+$packageName    = '{{PACKAGE_ID}}'
+$appName        = '{{APP_NAME}}'
+$appDisplayName = '{{APP_DISPLAY_NAME}}'
+$serviceName    = '{{SERVICE_NAME}}'
+$zipFileName    = '{{ZIP_NAME}}'
+$expectedSha256 = '{{ZIP_SHA256}}'
+
+$programDataDir = Join-Path $Env:ProgramData $appName
+$manifestPath   = Join-Path $programDataDir 'install_manifest.json'
+
+# Load previous install manifest if upgrading so custom InstallPath/Mode persist
+$prevManifest = $null
+if (Test-Path $manifestPath) {
+    try {
+        $prevManifest = Get-Content -Path $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        Write-Warning "Could not parse previous install manifest at ${manifestPath}: $_"
+    }
+}
+
 $pp = Get-PackageParameters
-if ($pp.InstallPath) {
-    $installPath = $pp.InstallPath
+
+$installPath = if ($pp.InstallPath) {
+    $pp.InstallPath.Trim().TrimEnd('\')
+} elseif ($prevManifest -and $prevManifest.installPath) {
+    [string]$prevManifest.installPath
+} else {
+    Join-Path $Env:ProgramFiles $appName
 }
 
-# Allow custom behavior:
-# --params "'/InstallPath:C:\Apps\HexView /NoRemoveExisting:true'"
-$pp = Get-PackageParameters
-
-if ($pp.NoRemoveExisting) {
-    $noRemoveExisting = [System.Convert]::ToBoolean($pp.NoRemoveExisting)
+$mode = if ($pp.Mode) {
+    $pp.Mode.Trim()
+} elseif ($prevManifest -and $prevManifest.mode) {
+    [string]$prevManifest.mode
+} else {
+    'Desktop'
 }
 
-# Resolve script path
-$toolsDir  = "$(Split-Path -Parent $MyInvocation.MyCommand.Definition)"
-$zipPath   = Join-Path $toolsDir $zipFileName
-$exePath   = Join-Path $installPath $exeFileName
+$validModes = @('Desktop', 'Service', 'Both', 'None')
+$matchedMode = $validModes | Where-Object { $_ -ieq $mode } | Select-Object -First 1
+if (-not $matchedMode) {
+    throw "Invalid /Mode '$mode'. Supported values: Desktop, Service, Both, None."
+}
+$mode = $matchedMode
 
-Write-Host "Starting installation of $packageName..." -ForegroundColor Cyan
+$startAfter          = [bool]$pp.Start
+$createDesktopLink   = -not [bool]$pp.NoDesktopShortcut
+$createStartMenuLink = -not [bool]$pp.NoStartMenuShortcut
+$skipSetup           = [bool]$pp.NoSetup
+$keepExisting        = [bool]$pp.KeepExisting
+
+$toolsDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
+$zipPath  = Join-Path $toolsDir $zipFileName
+$exePath  = Join-Path $installPath "$appName.exe"
+
+Write-Host "Installing $appDisplayName v{{VERSION}} (mode=$mode, path=$installPath)..." -ForegroundColor Cyan
 
 # ------------------------------
-# Clean previous installation
+# 1. Verify bundled archive & SHA-256 integrity
 # ------------------------------
-if ((Test-Path $installPath) -and -not $noRemoveExisting) {
-    Write-Host "Removing previous version from $installPath" -ForegroundColor Yellow
-    Remove-Item $installPath -Recurse -Force
-} elseif (Test-Path $installPath) {
-    Write-Host "Existing install detected; leaving files in place (NoRemoveExisting=true)" -ForegroundColor Yellow
+if (-not (Test-Path $zipPath)) {
+    throw "Bundled archive not found: $zipPath"
 }
 
-# ------------------------------
-# Create installation directory
-# ------------------------------
-Write-Host "Creating installation directory: $installPath"
-New-Item -Path $installPath -ItemType Directory -Force | Out-Null
-
-# ------------------------------
-# Extract ZIP
-# ------------------------------
-if (!(Test-Path $zipPath)) {
-    throw "ERROR: ZIP file not found: $zipPath"
-}
-
-Write-Host "Extracting $zipFileName to $installPath ..."
-Expand-Archive -Path $zipPath -DestinationPath $installPath -Force
-
-# ------------------------------
-# Add to PATH (if not already exists)
-# ------------------------------
-$envPath = [Environment]::GetEnvironmentVariable('PATH', 'Machine')
-if ($envPath -notlike "*$installPath*") {
-    Write-Host "Adding $installPath to system PATH"
-    [Environment]::SetEnvironmentVariable('PATH', "$envPath;$installPath", 'Machine')
+if ($expectedSha256 -and ($expectedSha256 -notmatch '^\{\{')) {
+    $actualSha256 = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actualSha256 -ne $expectedSha256.ToLowerInvariant()) {
+        throw "SHA-256 mismatch for $zipFileName! Expected=$expectedSha256 Actual=$actualSha256"
+    }
+    Write-Host "Verified archive SHA-256: $actualSha256" -ForegroundColor DarkGray
 }
 
 # ------------------------------
-# Create Start Menu Shortcut
+# 2. Belt-and-suspenders: stop running service/process before replacing binaries
 # ------------------------------
-$startMenuPath = Join-Path $Env:ProgramData "Microsoft\Windows\Start Menu\Programs\$appName.lnk"
+$svc = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+$serviceWasRunning = ($svc -and $svc.Status -eq 'Running')
+if ($svc -and $svc.Status -ne 'Stopped') {
+    Write-Host "Stopping running service '$serviceName' before file extraction..." -ForegroundColor Yellow
+    Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue
+    try { $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(15)) } catch { }
+}
+$runningProcs = @(Get-Process -Name $appName -ErrorAction SilentlyContinue)
+if ($runningProcs.Count -gt 0) {
+    Write-Host "Stopping running '$appName' process(es)..." -ForegroundColor Yellow
+    $runningProcs | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
+}
 
-if (Test-Path $exePath) {
-    Write-Host "Creating Start Menu shortcut for $appName..."
+# ------------------------------
+# 3. Stage extraction & swap cleanly
+# ------------------------------
+$stageDir = Join-Path ([System.IO.Path]::GetTempPath()) "${appName}_stage_$([Guid]::NewGuid().ToString('N').Substring(0,8))"
+try {
+    New-Item -Path $stageDir -ItemType Directory -Force | Out-Null
+    Write-Host "Extracting $zipFileName..."
+    Expand-Archive -Path $zipPath -DestinationPath $stageDir -Force
+
+    if ((Test-Path $installPath) -and -not $keepExisting) {
+        Write-Host "Replacing existing installation in $installPath (preserving %PROGRAMDATA%\$appName\agent)..." -ForegroundColor Yellow
+        Remove-Item -Path $installPath -Recurse -Force
+    }
+    New-Item -Path $installPath -ItemType Directory -Force | Out-Null
+    Copy-Item -Path (Join-Path $stageDir '*') -Destination $installPath -Recurse -Force
+} finally {
+    if (Test-Path $stageDir) {
+        Remove-Item -Path $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+if (-not (Test-Path $exePath)) {
+    throw "Installation incomplete: executable not found at $exePath"
+}
+
+# ------------------------------
+# 4. System PATH + labmango-agent CLI shim
+# ------------------------------
+$machinePath = [Environment]::GetEnvironmentVariable('PATH', 'Machine')
+$segments = @($machinePath -split ';' | Where-Object { $_ -and $_.Trim() -ne '' })
+$normalizedTarget = $installPath.TrimEnd('\')
+$alreadyOnPath = $segments | Where-Object { $_.TrimEnd('\') -ieq $normalizedTarget }
+if (-not $alreadyOnPath) {
+    Write-Host "Adding $installPath to Machine PATH..."
+    Install-ChocolateyPath -PathToInstall $installPath -PathType 'Machine'
+}
+
+if (Get-Command Install-BinFile -ErrorAction SilentlyContinue) {
+    Install-BinFile -Name 'labmango-agent' -Path $exePath
+}
+
+# ------------------------------
+# 5. Machine-wide shortcuts
+# ------------------------------
+$startMenuPath = Join-Path $Env:ProgramData "Microsoft\Windows\Start Menu\Programs\$appDisplayName.lnk"
+$publicDesktopPath = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) "$appDisplayName.lnk"
+
+if ($createStartMenuLink) {
+    Write-Host "Creating Start Menu shortcut: $startMenuPath"
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($startMenuPath)
     $shortcut.TargetPath = $exePath
     $shortcut.WorkingDirectory = $installPath
     $shortcut.WindowStyle = 1
-    $shortcut.Description = "$appName Binary Viewer"
+    $shortcut.Description = "$appDisplayName — Lab workstation management agent"
     $shortcut.Save()
-} else {
-    Write-Warning "Executable not found at $exePath - Start Menu shortcut not created."
+}
+
+if ($createDesktopLink) {
+    Write-Host "Creating Public Desktop shortcut: $publicDesktopPath"
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($publicDesktopPath)
+    $shortcut.TargetPath = $exePath
+    $shortcut.WorkingDirectory = $installPath
+    $shortcut.WindowStyle = 1
+    $shortcut.Description = "$appDisplayName — Lab workstation management agent"
+    $shortcut.Save()
 }
 
 # ------------------------------
-# Create Desktop Shortcut (optional)
+# 6. Optional unattended enrollment (never logs or persists grant)
 # ------------------------------
-if ($createDesktopShortcut -and (Test-Path $exePath)) {
-    Write-Host "Creating Desktop shortcut..."
-    $desktopPath = Join-Path ([Environment]::GetFolderPath("Desktop")) "$appName.lnk"
-    Copy-Item $startMenuPath $desktopPath -Force
+if ($pp.EnrollUrl -and $pp.AgentUid) {
+    $grantValue = if ($pp.Grant) { $pp.Grant } else { $Env:LABMANGO_AGENT_GRANT }
+    if (-not $grantValue) {
+        throw "Enrollment requested (/EnrollUrl and /AgentUid) but neither /Grant nor LABMANGO_AGENT_GRANT was provided."
+    }
+    Write-Host "Running unattended enrollment for agent $($pp.AgentUid)..." -ForegroundColor Cyan
+    $enrollArgs = @('enroll', '--url', $pp.EnrollUrl, '--agent-uid', $pp.AgentUid, '--unattended')
+    if ($pp.CaBundle) { $enrollArgs += @('--ca-bundle', $pp.CaBundle) }
+    if ($pp.Insecure) { $enrollArgs += '--insecure' }
+
+    $prevGrantEnv = $Env:LABMANGO_AGENT_GRANT
+    try {
+        $Env:LABMANGO_AGENT_GRANT = $grantValue
+        & $exePath @enrollArgs
+        $enrollRc = $LASTEXITCODE
+    } finally {
+        $Env:LABMANGO_AGENT_GRANT = $prevGrantEnv
+        $grantValue = $null
+    }
+
+    if ($enrollRc -eq 0) {
+        Write-Host "Agent enrolled successfully." -ForegroundColor Green
+    } elseif ($enrollRc -eq 4) {
+        Write-Host "Agent is already enrolled (exit code 4); continuing." -ForegroundColor Yellow
+    } else {
+        throw "Agent enrollment failed with exit code $enrollRc."
+    }
 }
 
 # ------------------------------
-# Create installation marker
-# ------------------------------
-$markerFile = Join-Path $installPath "choco_installed.txt"
-Set-Content -Path $markerFile -Value "Installed $appName via Chocolatey on $(Get-Date)"
-
-Write-Host "$appName installed successfully to $installPath" -ForegroundColor Green
-Write-Host "You may need to restart your terminal to apply PATH changes." -ForegroundColor Yellow
-
-# ------------------------------
-# Run vendor setup.bat if present
+# 7. Run bundled setup.bat according to /Mode
 # ------------------------------
 $setupBat = Join-Path $installPath '_internal\setup.bat'
-if (Test-Path $setupBat) {
-    Write-Host "Found setup.bat — running in $installPath" -ForegroundColor Cyan
-    $proc = Start-Process -FilePath 'cmd.exe' -ArgumentList "/c `"$setupBat`" < nul" -WorkingDirectory $installPath -NoNewWindow -Wait -PassThru
+if (-not $skipSetup -and ($mode -ine 'None') -and (Test-Path $setupBat)) {
+    $shouldStart = $startAfter -or $serviceWasRunning
+    $setupArgs = "install --mode $($mode.ToLowerInvariant()) --quiet"
+    if ($shouldStart) { $setupArgs += ' --start' }
+
+    Write-Host "Configuring host startup via setup.bat ($setupArgs)..." -ForegroundColor Cyan
+    $proc = Start-Process -FilePath 'cmd.exe' `
+        -ArgumentList "/c `"`"$setupBat`" $setupArgs`"" `
+        -WorkingDirectory $installPath `
+        -NoNewWindow -Wait -PassThru
     if ($proc.ExitCode -ne 0) {
-        Write-Warning "setup.bat exited with code $($proc.ExitCode)"
-        throw "setup.bat failed with exit code $($proc.ExitCode)"
+        throw "setup.bat failed with exit code $($proc.ExitCode)."
     }
+} elseif ($mode -ieq 'None' -or $skipSetup) {
+    Write-Host "Skipping host startup setup (Mode=$mode, NoSetup=$skipSetup)." -ForegroundColor Yellow
 } else {
-    Write-Host "No setup.bat found; skipping vendor setup." -ForegroundColor Yellow
+    Write-Warning "setup.bat not found at $setupBat; skipping host startup setup."
 }
+
+# ------------------------------
+# 8. Persist non-secret install manifest (used by upgrades and uninstall)
+# ------------------------------
+New-Item -Path $programDataDir -ItemType Directory -Force | Out-Null
+$manifest = [ordered]@{
+    packageId       = $packageName
+    appName         = $appName
+    appDisplayName  = $appDisplayName
+    version         = '{{VERSION}}'
+    serviceName     = $serviceName
+    installPath     = $installPath
+    mode            = $mode
+    startMenuLink   = if ($createStartMenuLink) { $startMenuPath } else { $null }
+    desktopLink     = if ($createDesktopLink) { $publicDesktopPath } else { $null }
+    installedAtUtc  = (Get-Date).ToUniversalTime().ToString('o')
+}
+$manifest | ConvertTo-Json -Depth 4 | Set-Content -Path $manifestPath -Encoding UTF8
+
+# ------------------------------
+# 9. Non-fatal post-install preflight summary
+# ------------------------------
+try {
+    Write-Host "Running offline diagnostics (labmango-agent doctor --offline)..." -ForegroundColor DarkGray
+    & $exePath doctor --offline | Out-Host
+} catch {
+    Write-Warning "Post-install doctor check could not run: $_"
+}
+
+Write-Host "$appDisplayName v{{VERSION}} installed successfully to $installPath." -ForegroundColor Green

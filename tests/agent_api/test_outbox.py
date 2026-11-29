@@ -46,10 +46,12 @@ def test_non_retryable_400_is_dropped_without_stalling_queue(tmp_path, client, s
     assert box.dropped == 1
 
 
-def test_corrupt_outbox_file_does_not_crash(tmp_path):
+def test_corrupt_outbox_file_does_not_crash_and_quarantines(tmp_path):
     path = tmp_path / "outbox.json"
     path.write_text("{not-valid-json", encoding="utf-8")
     box = SessionLogOutbox(path)
     assert box.pending() == []
+    assert box.quarantined_count() == 1
     box.add(entry("ok"))
     assert [e["event_key"] for e in box.pending()] == ["ok"]
+    assert box.count() == 1

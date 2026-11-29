@@ -13,7 +13,7 @@ import os
 import threading
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import requests
@@ -34,6 +34,7 @@ from src.core.agent_api import (
 from src.core.agent_api import errors as agent_errors
 from src.core.licensing import CheckResult, result_body
 from src.core.monitoring import DeviceObservationReporter
+from src.core.runtime import FailureTracker, RunnerLifecycleState, RuntimeStateStore
 from src.mvc.base_model import BaseModel
 from src.mvc.task_schedule import task
 
@@ -46,6 +47,9 @@ class BackendModel(BaseModel):
         self._store: Optional[IdentityStore] = None
         self._client: Optional[AgentApiClient] = None
         self._session_logs: Optional[SessionLogOutbox] = None
+        self._state_store: Optional[RuntimeStateStore] = None
+        self._heartbeat_tracker = FailureTracker()
+        self._heartbeat_not_before = 0.0
         self._lock = threading.Lock()
         self._capabilities: tuple[str, ...] = ()
         self._capabilities_read_at = 0.0
@@ -62,20 +66,39 @@ class BackendModel(BaseModel):
         debug = self.model.config_model.app_config_dynamic.app_debug_enabled
 
         self._store = IdentityStore(self._app_config.AGENT_DIR)
+        self._state_store = RuntimeStateStore(self._app_config.AGENT_DIR)
         self._client = AgentApiClient(
             "", timeout=5, verify=self._app_settings.tls_verify, logger=self._logger if debug else None
         )
         self._session_logs = SessionLogOutbox(self._app_config.SESSION_LOG_OUTBOX_FILE, logger=self._logger)
         self.reload_identity()
+        self._update_runtime_state(
+            mode="desktop",
+            state=RunnerLifecycleState.STARTING if self.is_enrolled else RunnerLifecycleState.NOT_ENROLLED,
+            pid=os.getpid(),
+            agent_version=str(self._app_config.APP_VERSION),
+            started_at=datetime.now(timezone.utc).isoformat(),
+        )
 
     def teardown(self) -> None:
+        self._update_runtime_state(state=RunnerLifecycleState.STOPPED)
         if self._client is not None:
             self._client.close()
         super().teardown()
 
+    def _update_runtime_state(self, **changes) -> None:
+        if self._state_store is None:
+            return
+        try:
+            if self._session_logs is not None:
+                changes.setdefault("pending_session_logs", self._session_logs.count())
+            self._state_store.update(**changes)
+        except Exception:
+            pass
+
     def set_debug_logging(self, enabled: bool) -> None:
         if self._client is not None:
-            self._client._logger = self._logger if enabled else None
+            self._client.set_logger(self._logger if enabled else None)
 
     # ------------------------------------------------------------------ identity
 
@@ -114,6 +137,8 @@ class BackendModel(BaseModel):
             self._capabilities_read_at = 0.0
             self._license_checks_etag = ""
             self._pending_license_reports.clear()
+            self._heartbeat_tracker.record_success()
+            self._heartbeat_not_before = 0.0
 
             identity, key = load_credentials(self._store)
             if identity is None or not identity.is_enrolled:
@@ -159,24 +184,60 @@ class BackendModel(BaseModel):
 
     @task(schedule=TaskScheduleConfig.AGENT_HEARTBEAT, heavy=True)
     def send_heartbeat(self) -> bool:
-        """Liveness for operators, then deliver any queued session logs."""
+        """Liveness for operators, respecting backoff / Retry-After, then deliver queued session logs."""
+        now_mono = time.monotonic()
+        if now_mono < self._heartbeat_not_before:
+            return False
         if not self.is_enrolled and not self.reload_identity():
             self._last_heartbeat_ok = False
+            self._update_runtime_state(state=RunnerLifecycleState.NOT_ENROLLED, last_heartbeat_ok=False)
             return False
         try:
             self._client.heartbeat()
         except agent_errors.Unauthenticated as e:
             self._last_heartbeat_ok = False
-            self._logger.error(f"[Backend] Heartbeat rejected (agent revoked, or clock off by > 5 min): {e}")
+            delay = self._heartbeat_tracker.record_failure(str(e), is_auth_error=True)
+            self._heartbeat_not_before = time.monotonic() + delay
+            lifecycle = (
+                RunnerLifecycleState.AUTH_REJECTED
+                if self._heartbeat_tracker.is_auth_tripped
+                else RunnerLifecycleState.DEGRADED
+            )
+            self._logger.error(
+                f"[Backend] Heartbeat rejected (agent revoked, or clock off by > 5 min; retry in {delay:.0f}s): {e}"
+            )
+            self._update_runtime_state(
+                state=lifecycle,
+                last_heartbeat_ok=False,
+                last_heartbeat_error=str(e)[:300],
+                consecutive_heartbeat_failures=self._heartbeat_tracker.consecutive_failures,
+            )
             return False
         except agent_errors.AgentApiError as e:
             self._last_heartbeat_ok = False
-            self._logger.warning(f"[Backend] Heartbeat failed: {e}")
+            delay = self._heartbeat_tracker.record_failure(str(e), retry_after=e.retry_after)
+            self._heartbeat_not_before = time.monotonic() + delay
+            self._logger.warning(f"[Backend] Heartbeat failed (retry in {delay:.0f}s): {e}")
+            self._update_runtime_state(
+                state=RunnerLifecycleState.DEGRADED,
+                last_heartbeat_ok=False,
+                last_heartbeat_error=str(e)[:300],
+                consecutive_heartbeat_failures=self._heartbeat_tracker.consecutive_failures,
+            )
             return False
+        self._heartbeat_tracker.record_success()
+        self._heartbeat_not_before = 0.0
         self._last_heartbeat_ok = True
         self._last_heartbeat_at = datetime.now()
         self.flush_session_logs()
         self.flush_license_reports()
+        self._update_runtime_state(
+            state=RunnerLifecycleState.RUNNING,
+            last_heartbeat_at=datetime.now(timezone.utc).isoformat(),
+            last_heartbeat_ok=True,
+            last_heartbeat_error=None,
+            consecutive_heartbeat_failures=0,
+        )
         return True
 
     # ------------------------------------------------------------------ activity & session logs

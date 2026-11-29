@@ -20,10 +20,11 @@ Planned: [bench device and license monitoring](design/bench-device-and-license-m
 
 ```
 src/
-  main.py                 Qt app entry; also routes `enroll | status | unenroll` to agent_cli
-  agent_cli.py            Command line (no Qt)
+  main.py                 Qt app entry; routes `enroll | run | service | status | doctor | unenroll | version` to agent_cli
+  agent_cli.py            Command line (no Qt): enrollment, headless daemon runner, OS service manager, diagnostics
   core/                   Qt-free logic, unit tested on any OS
     agent_api/            Signed backend client, enrollment, identity/key store, session-log outbox
+    runtime/              Headless daemon runner, backoff/jitter, lockfile, runtime state, OS service backends, doctor, secret-redacting logging
     monitoring/           PnP devices, hardware IDs, the watch list and the snapshot reporter
     licensing/            License checks: configuration, safe probes, extraction, presets, results
     gateway/              Lab Mango endpoints of the service gateway
@@ -35,7 +36,7 @@ src/
     controller/<feature>/ One package per feature: <feature>_ctrl.py plus its helpers
   mvc/ utils/ service_gateway/ pkgman/   Shared packages (workspace members, used by other tools)
 tools/                    Shared build and release scripts
-tests/                    pytest: agent_api, monitoring, app types, shared clients, integration
+tests/                    pytest: agent_api, runtime, monitoring, licensing, app types, shared clients, integration
 ```
 
 ### Features (controllers)

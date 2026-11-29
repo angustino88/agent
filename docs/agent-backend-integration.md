@@ -126,13 +126,35 @@ Discovery rows never count as presence, reporting or alerts.
 - An administrator login without a booking reports activity `maintaining` (it used to come from a
   booking project named "maintenance", which the agent API no longer returns).
 - Booking codes: only the `BOOKING-` prefix is normalised; the rest is matched exactly by the backend.
-- The packaged `LabMango.exe` attaches to the terminal it was started from for `enroll`, `status`
-  and `unenroll`, so output and prompts are visible.
+## Headless runner, OS service & diagnostics
+
+The agent supports GitHub-Actions-runner-style headless execution and OS service management
+(`src/core/runtime/`), without requiring Qt or an interactive desktop session:
+
+```
+LabMango enroll --url <server-url> --agent-uid <uuid> [--grant eg_...] [--unattended]
+LabMango service install [--start] [--user]
+LabMango service start | stop | restart | status [--json] | uninstall
+LabMango run [--once] [--json-logs] [--log-level INFO]
+LabMango status [--json]
+LabMango doctor [--json] [--offline]
+LabMango unenroll [--yes]
+LabMango version [--json]
+```
+
+- **Windows**: registers a Windows Service (`LabMangoAgent`) via `sc.exe` with automatic crash recovery
+  (`restart/5000/restart/15000/restart/60000`) hosted by `pywin32` (`src/core/runtime/windows_service.py`).
+- **Linux**: installs a hardened `systemd` unit (`Restart=always`, burst limits, `SIGTERM` graceful drain,
+  `NoNewPrivileges=true`, `ProtectSystem=strict`).
+- **macOS**: installs a `launchd` plist (`KeepAlive`, `RunAtLoad`, `ThrottleInterval`).
+- **Runtime guarantees**: single-instance advisory lockfile (`runner.lock`), atomic operational telemetry
+  (`runtime_state.json`), jittered heartbeats, bounded exponential backoff with `Retry-After` precedence,
+  auth-revocation backoff, secret-redacting rotating logs (text or JSONL), and corrupt outbox quarantine.
 
 ## Not done yet
 
-- **Service install** (`labmango-agent service install`): the agent remains a per-user tray
-  application; the backend's device design expects a privileged service for enforcement.
+- **Privileged OS login-gate enforcement**: booking login gating remains in the desktop tray app;
+  hard OS-level session enforcement (privileged service ↔ UI IPC) is a separate design phase.
 
 ## Dependencies
 

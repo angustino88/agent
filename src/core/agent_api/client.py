@@ -11,6 +11,8 @@ never followed, so signatures and grants are never forwarded to another origin.
 from __future__ import annotations
 
 import json
+import platform
+import sys
 import threading
 import time
 import urllib.parse
@@ -18,6 +20,7 @@ import uuid
 from typing import Any, Callable, Iterable, Mapping, Optional
 
 import requests
+from requests.adapters import HTTPAdapter
 from requests.structures import CaseInsensitiveDict
 
 from . import errors
@@ -59,6 +62,11 @@ _ERROR_BY_STATUS: dict[int, type[errors.AgentApiError]] = {
 }
 
 
+def _default_user_agent(agent_version: str = "") -> str:
+    ver = agent_version or "unknown"
+    return f"LabMangoAgent/{ver} ({sys.platform}; {platform.machine() or 'unknown'})"
+
+
 class ApiResult:
     __slots__ = ("status", "data", "headers")
 
@@ -77,22 +85,39 @@ class AgentApiClient:
         *,
         identity: Optional[AgentIdentity] = None,
         key: Optional[AgentKey] = None,
-        timeout: float = 10.0,
+        timeout: float | tuple[float, float] = 10.0,
         verify: bool | str = True,
         session: Optional[requests.Session] = None,
         logger: Any = None,
         clock: Callable[[], float] = time.time,
+        user_agent: Optional[str] = None,
     ):
         self._base_url = (base_url or "").rstrip("/")
         self._identity = identity
         self._key = key
         self._timeout = timeout
         self._verify = verify
-        self._session = session or requests.Session()
-        self._owns_session = session is None
+        if session is None:
+            owned = requests.Session()
+            # Never auto-retry at transport level: signed requests carry single-use nonces.
+            adapter = HTTPAdapter(pool_connections=4, pool_maxsize=8, max_retries=0)
+            owned.mount("https://", adapter)
+            owned.mount("http://", adapter)
+            self._session = owned
+            self._owns_session = True
+        else:
+            self._session = session
+            self._owns_session = False
         self._logger = logger
         self._clock = clock
+        self._user_agent = user_agent or _default_user_agent(identity.agent_version if identity else "")
         self._lock = threading.Lock()
+
+    def __enter__(self) -> "AgentApiClient":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
 
     # ------------------------------------------------------------------ configuration
 
@@ -130,6 +155,12 @@ class AgentApiClient:
         with self._lock:
             self._identity = identity
             self._key = key
+            if identity and identity.agent_version:
+                self._user_agent = _default_user_agent(identity.agent_version)
+
+    def set_logger(self, logger: Any) -> None:
+        with self._lock:
+            self._logger = logger
 
     def close(self) -> None:
         if self._owns_session:
@@ -141,9 +172,10 @@ class AgentApiClient:
     # ------------------------------------------------------------------ transport
 
     def _log(self, level: str, message: str) -> None:
-        if self._logger is not None:
+        logger = self._logger
+        if logger is not None:
             try:
-                getattr(self._logger, level, self._logger.info)(message)
+                getattr(logger, level, logger.info)(message)
             except Exception:
                 pass
 
@@ -183,17 +215,17 @@ class AgentApiClient:
     ) -> ApiResult:
         method = method.upper()
         body = b"" if json_body is None else json.dumps(json_body, separators=(",", ":")).encode("utf-8")
-        send_headers = {"Accept": "application/json"}
+        with self._lock:
+            base_url = self._base_url
+            verify = self._verify
+            user_agent = self._user_agent
+        send_headers = {"Accept": "application/json", "User-Agent": user_agent}
         if json_body is not None:
             send_headers["Content-Type"] = "application/json"
         if headers:
             send_headers.update(headers)
         if signed:
             send_headers.update(self._signed_headers(method, path, body))
-
-        with self._lock:
-            base_url = self._base_url
-            verify = self._verify
         url = f"{base_url}{path}"
         started = time.monotonic()
         try:

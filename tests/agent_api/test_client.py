@@ -244,4 +244,22 @@ def test_report_license_check_url_quotes_check_key(client, session, key):
     client.report_license_check("check/with spaces", {"status": "ok"}, "11111111-1111-1111-1111-111111111111")
     sent = session.sent[0]
     assert sent.url.endswith("/agent/license-checks/check%2Fwith%20spaces/actions/report")
+    assert sent.headers["User-Agent"].startswith("LabMangoAgent/")
     _verify(sent, key, "/agent/license-checks/check%2Fwith%20spaces/actions/report")
+
+
+def test_client_context_manager_and_set_logger(session):
+    logs: list[str] = []
+
+    class _Logger:
+        def info(self, msg):
+            logs.append(msg)
+
+        def warning(self, msg):
+            logs.append(msg)
+
+    session.queue(200, {"data": {"backend_key": "k", "capabilities": [], "endpoints": {}}})
+    with AgentApiClient("https://backend.example", session=session) as c:
+        c.set_logger(_Logger())
+        c.get_info()
+    assert any("GET /agent/info" in line for line in logs)
