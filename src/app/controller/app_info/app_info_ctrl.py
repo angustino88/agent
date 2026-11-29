@@ -35,7 +35,7 @@ class AppInfoCtrl(BaseController):
     #====================================================================
     def _handle_exception(self, e):
         self._logger.exception(e)
-        self._message_box.error(e, parent=self._settings_view)
+        self._message_box.error(e, parent=self._app_info_view, block=True)
 
     def _log_startup_info(self):
         self._logger.info("=" * 70)
@@ -60,4 +60,8 @@ class AppInfoCtrl(BaseController):
     def show_dialog(self):
         if not self._initialized:
             self.init()
+        if hasattr(self._app_info_view, "refresh_info"):
+            self._app_info_view.refresh_info()
         self._app_info_view.show()
+        self._app_info_view.raise_()
+        self._app_info_view.activateWindow()

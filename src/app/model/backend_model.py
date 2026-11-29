@@ -8,11 +8,12 @@ heartbeat, live activity, remote session logs, bookings and device observations.
 from __future__ import annotations
 
 import ipaddress
+import json
 import os
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 import requests
@@ -36,6 +37,8 @@ from src.core.monitoring import DeviceObservationReporter
 from src.mvc.base_model import BaseModel
 from src.mvc.task_schedule import task
 
+MAX_LICENSE_REPORT_BYTES = 262_144
+
 
 class BackendModel(BaseModel):
     def __init__(self):
@@ -47,7 +50,10 @@ class BackendModel(BaseModel):
         self._capabilities: tuple[str, ...] = ()
         self._capabilities_read_at = 0.0
         self._license_checks_etag = ""
+        self._last_license_sequence = 0
         self._pending_license_reports: dict[str, tuple[str, dict]] = {}  # check key -> (idempotency key, body)
+        self._last_heartbeat_ok: Optional[bool] = None
+        self._last_heartbeat_at: Optional[datetime] = None
 
     def init(self):
         self._app_config = self.model.config_model.app_config
@@ -61,6 +67,15 @@ class BackendModel(BaseModel):
         )
         self._session_logs = SessionLogOutbox(self._app_config.SESSION_LOG_OUTBOX_FILE, logger=self._logger)
         self.reload_identity()
+
+    def teardown(self) -> None:
+        if self._client is not None:
+            self._client.close()
+        super().teardown()
+
+    def set_debug_logging(self, enabled: bool) -> None:
+        if self._client is not None:
+            self._client._logger = self._logger if enabled else None
 
     # ------------------------------------------------------------------ identity
 
@@ -84,9 +99,22 @@ class BackendModel(BaseModel):
     def frontend_url(self) -> str:
         return self._app_settings.frontend_url
 
+    @property
+    def last_heartbeat_ok(self) -> Optional[bool]:
+        return self._last_heartbeat_ok
+
+    @property
+    def last_heartbeat_at(self) -> Optional[datetime]:
+        return self._last_heartbeat_at
+
     def reload_identity(self) -> bool:
         """(Re)load the enrolled identity and key from disk; returns True when usable."""
         with self._lock:
+            self._capabilities = ()
+            self._capabilities_read_at = 0.0
+            self._license_checks_etag = ""
+            self._pending_license_reports.clear()
+
             identity, key = load_credentials(self._store)
             if identity is None or not identity.is_enrolled:
                 self._client.set_credentials(None, None)
@@ -121,9 +149,11 @@ class BackendModel(BaseModel):
             return False
 
     def check_frontend_alive(self) -> bool:
+        if not self.frontend_url:
+            return False
         try:
-            requests.get(self.frontend_url, verify=self._app_settings.tls_verify, timeout=3)
-            return True
+            resp = requests.get(self.frontend_url, verify=self._app_settings.tls_verify, timeout=3)
+            return 200 <= resp.status_code < 400
         except requests.RequestException:
             return False
 
@@ -131,16 +161,22 @@ class BackendModel(BaseModel):
     def send_heartbeat(self) -> bool:
         """Liveness for operators, then deliver any queued session logs."""
         if not self.is_enrolled and not self.reload_identity():
+            self._last_heartbeat_ok = False
             return False
         try:
             self._client.heartbeat()
         except agent_errors.Unauthenticated as e:
+            self._last_heartbeat_ok = False
             self._logger.error(f"[Backend] Heartbeat rejected (agent revoked, or clock off by > 5 min): {e}")
             return False
         except agent_errors.AgentApiError as e:
+            self._last_heartbeat_ok = False
             self._logger.warning(f"[Backend] Heartbeat failed: {e}")
             return False
+        self._last_heartbeat_ok = True
+        self._last_heartbeat_at = datetime.now()
         self.flush_session_logs()
+        self.flush_license_reports()
         return True
 
     # ------------------------------------------------------------------ activity & session logs
@@ -153,7 +189,7 @@ class BackendModel(BaseModel):
             remote_user=session.remote_user.lower() if session else "",
             remote_user_display_name=session.remote_user_display_name if session else "",
             remote_computer=session.remote_computer if session else "",
-            remote_ip=session.remote_ip if session else "",
+            remote_ip=_ip_or_none(session.remote_ip) or "" if session else "",
         )
         try:
             self._enrolled_client().report_activity(report)
@@ -167,16 +203,24 @@ class BackendModel(BaseModel):
     ) -> str:
         """Persist a finished session for delivery (``POST /agent/session-logs``); returns its event key."""
         event_key = str(uuid.uuid4())
+        aware_login = _as_aware(login_at)
+        aware_logout = _as_aware(logout_at)
+        if aware_logout <= aware_login:
+            aware_logout = aware_login + timedelta(milliseconds=1)
+        wall_seconds = (aware_logout - aware_login).total_seconds()
+        clamped_active = min(wall_seconds, max(0.0, float(active_seconds)))
+        remote_user = (session.remote_user or "").strip() or "-"
+        booking_code = (session.booking_code or "").strip()[:64] or None
         self._session_logs.add(
             {
                 "event_key": event_key,
-                "login_at": _aware_iso(login_at),
-                "logout_at": _aware_iso(logout_at),
-                "active_duration_seconds": max(0.0, float(active_seconds)),
-                "remote_user": (session.remote_user or "-")[:255],
+                "login_at": aware_login.isoformat(),
+                "logout_at": aware_logout.isoformat(),
+                "active_duration_seconds": clamped_active,
+                "remote_user": remote_user[:255],
                 "remote_ip": _ip_or_none(session.remote_ip),
                 "remote_host": (session.remote_computer or "")[:255] or None,
-                "booking_code": session.booking_code or None,
+                "booking_code": booking_code,
                 "agent_version": str(self._app_config.APP_VERSION)[:64],
             }
         )
@@ -231,24 +275,44 @@ class BackendModel(BaseModel):
 
     def supports(self, capability: str) -> bool:
         """Whether this backend serves a capability (``GET /agent/info``, cached for an hour)."""
-        if time.monotonic() - self._capabilities_read_at > self.CAPABILITIES_TTL_S or not self._capabilities:
+        with self._lock:
+            stale = time.monotonic() - self._capabilities_read_at > self.CAPABILITIES_TTL_S or not self._capabilities
+            cached = self._capabilities
+        if stale:
             try:
-                self._capabilities = self._client.get_info().capabilities
-                self._capabilities_read_at = time.monotonic()
+                fresh = self._client.get_info().capabilities
+                with self._lock:
+                    self._capabilities = fresh
+                    self._capabilities_read_at = time.monotonic()
+                    cached = fresh
             except agent_errors.AgentApiError:
-                return capability in self._capabilities
-        return capability in self._capabilities
+                return capability in cached
+        return capability in cached
 
     # ------------------------------------------------------------------ license checks
 
     def fetch_license_checks(self) -> Optional[list]:
         """Raw check configurations for this computer, ``None`` when unchanged since the last fetch."""
-        items, self._license_checks_etag = self._enrolled_client().get_license_checks(self._license_checks_etag)
+        with self._lock:
+            etag = self._license_checks_etag
+        items, new_etag = self._enrolled_client().get_license_checks(etag)
+        with self._lock:
+            self._license_checks_etag = new_etag
         return items
 
     def report_license_check(self, result: CheckResult) -> bool:
         """Send one check run (a newer run replaces an unsent older one); retried on the next call."""
-        body = result_body(result, sequence=int(time.time() * 1000))
+        with self._lock:
+            sequence = max(self._last_license_sequence + 1, int(time.time() * 1000))
+            self._last_license_sequence = sequence
+        body = result_body(result, sequence=sequence)
+        encoded_len = len(json.dumps(body, separators=(",", ":")).encode("utf-8"))
+        if encoded_len > MAX_LICENSE_REPORT_BYTES:
+            self._logger.warning(
+                f"[Licenses] Report for {result.check_key} exceeds {MAX_LICENSE_REPORT_BYTES} bytes "
+                f"({encoded_len} bytes); not sent"
+            )
+            return False
         with self._lock:
             self._pending_license_reports[result.check_key] = (str(uuid.uuid4()), body)
         return self.flush_license_reports()
@@ -261,14 +325,24 @@ class BackendModel(BaseModel):
         ok = True
         for check_key, (idempotency_key, body) in pending.items():
             try:
-                self._client.report_license_check(check_key, body, idempotency_key)
+                ack = self._client.report_license_check(check_key, body, idempotency_key)
             except (agent_errors.Unauthenticated, agent_errors.NotEnrolled) as e:
                 self._logger.info(f"[Licenses] Report for {check_key} deferred: {e}")
                 ok = False
                 continue
+            except agent_errors.Conflict as e:
+                if e.code == "request_in_progress":
+                    self._logger.info(f"[Licenses] Report for {check_key} deferred (in progress): {e}")
+                    ok = False
+                    continue
+                self._logger.warning(f"[Licenses] Report for {check_key} dropped: {e}")
+                with self._lock:
+                    if self._pending_license_reports.get(check_key, (None,))[0] == idempotency_key:
+                        del self._pending_license_reports[check_key]
+                continue
             except agent_errors.AgentApiError as e:
                 if not e.is_retryable:
-                    # 404: the check no longer runs here; 409/422: the backend refuses this run for good.
+                    # 404: the check no longer runs here; 413/422: the backend refuses this run for good.
                     self._logger.warning(f"[Licenses] Report for {check_key} dropped: {e}")
                     with self._lock:
                         if self._pending_license_reports.get(check_key, (None,))[0] == idempotency_key:
@@ -277,6 +351,12 @@ class BackendModel(BaseModel):
                 self._logger.info(f"[Licenses] Report for {check_key} deferred: {e}")
                 ok = False
                 continue
+            result_info = ack.get("result") if isinstance(ack, dict) else None
+            outcome = result_info.get("value") if isinstance(result_info, dict) else result_info
+            if outcome == "outdated_revision":
+                self._logger.info(f"[Licenses] Check {check_key} revision outdated; will refresh definitions")
+                with self._lock:
+                    self._license_checks_etag = ""
             with self._lock:
                 if self._pending_license_reports.get(check_key, (None,))[0] == idempotency_key:
                     del self._pending_license_reports[check_key]
@@ -306,9 +386,14 @@ def _booking(result: BookingResult, status: BookingStatus) -> Booking:
     )
 
 
+def _as_aware(value: datetime) -> datetime:
+    """Naive datetimes are local wall-clock time; convert to timezone-aware."""
+    return value.astimezone() if value.tzinfo is None else value
+
+
 def _aware_iso(value: datetime) -> str:
     """Naive datetimes are local wall-clock time; send them with their UTC offset."""
-    return (value.astimezone() if value.tzinfo is None else value).isoformat()
+    return _as_aware(value).isoformat()
 
 
 def _local_minutes(value: Optional[datetime]) -> Optional[datetime]:
@@ -332,6 +417,7 @@ _EXTENSION_REASONS = {
     "needs_approval": "Bookings longer than 4 hours need approval in the web app.",
     "bench_not_in_service": "The bench is not in service.",
     "bench_not_free": "Another booking starts on this bench before that time.",
+    "bench_unavailable": "The bench is unavailable during the requested time (scheduled downtime).",
 }
 
 

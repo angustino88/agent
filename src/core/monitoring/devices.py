@@ -13,6 +13,7 @@ Values are normalised exactly like the backend: upper case, backslash separators
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Iterable, Optional
 
@@ -22,13 +23,29 @@ CONNECTED = "connected"
 DISCONNECTED = "disconnected"
 
 
+def strip_control_chars(value: str) -> str:
+    """Replace whitespace control chars with spaces and drop other Unicode Cc chars.
+
+    The backend ``ObservationTextField`` rejects any control character (HTTP 422).
+    """
+    if not value:
+        return ""
+    cleaned = []
+    for ch in value:
+        if ch in ("\r", "\n", "\t"):
+            cleaned.append(" ")
+        elif unicodedata.category(ch) != "Cc":
+            cleaned.append(ch)
+    return "".join(cleaned).strip()
+
+
 class HardwareIdKind:
     PNP_ID = "pnp_id"
     VECTOR_DEVICE = "vector_device"
 
 
 def normalize_hardware_id(kind: str, value: str) -> str:
-    value = (value or "").strip()
+    value = strip_control_chars(value or "")
     if kind == HardwareIdKind.PNP_ID:
         value = value.replace("/", "\\")
     return value.upper()
@@ -57,7 +74,7 @@ class HardwareId:
         return cls(HardwareIdKind.PNP_ID, normalize_hardware_id(HardwareIdKind.PNP_ID, pnp_id))
 
     def to_body(self) -> dict:
-        return {"kind": self.kind, "value": self.value[:VALUE_MAX]}
+        return {"kind": self.kind, "value": strip_control_chars(self.value)[:VALUE_MAX]}
 
 
 @dataclass(frozen=True)
@@ -74,9 +91,9 @@ class ObservedDevice:
 
     def to_body(self) -> dict:
         return {
-            "observation_key": self.observation_key[:FIELD_MAX],
-            "interface_name": self.interface_name[:FIELD_MAX],
-            "name": self.name[:FIELD_MAX],
+            "observation_key": strip_control_chars(self.observation_key)[:FIELD_MAX],
+            "interface_name": strip_control_chars(self.interface_name)[:FIELD_MAX],
+            "name": strip_control_chars(self.name)[:FIELD_MAX],
             "state": self.state,
             "hardware_ids": [h.to_body() for h in self.hardware_ids[:4]],
         }
@@ -90,8 +107,8 @@ def pnp_device(pnp_id: str, name: str = "", interface_name: Optional[str] = None
     bus = enumerator(hardware_id.value)
     return ObservedDevice(
         observation_key=f"pnp:{hardware_id.value}"[:FIELD_MAX],
-        interface_name=interface_name or bus,
-        name=(name or "").strip() or hardware_id.value,
+        interface_name=strip_control_chars(interface_name or bus) or bus,
+        name=strip_control_chars(name or "") or hardware_id.value,
         hardware_ids=(hardware_id,),
     )
 

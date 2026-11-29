@@ -1,13 +1,18 @@
+import contextlib
 import logging
 import os
-import contextlib
 from datetime import datetime
 from logging import Logger
+from logging.handlers import RotatingFileHandler
 from typing import Optional
 
 from src.utils.path import PathUtil
 from src.mvc.base_model import BaseModel
 from src.app.model.database.session_logger import SessionLogger
+
+_SYS_LOG_MAX_BYTES = 5 * 1024 * 1024
+_SYS_LOG_BACKUP_COUNT = 3
+
 
 class LoggingModel(BaseModel):
     """
@@ -37,21 +42,42 @@ class LoggingModel(BaseModel):
         self._setup_system_logger()
         self._setup_session_logger()
 
-    def _create_logger(self, name: str, log_file: str, fmt: str) -> Logger:
+    def teardown(self) -> None:
+        if self._session_logger is not None:
+            with contextlib.suppress(Exception):
+                self._session_logger.close()
+        for logger in (self._system_logger, self._update_logger):
+            if logger is not None:
+                for h in list(logger.handlers):
+                    with contextlib.suppress(Exception):
+                        h.flush()
+                        h.close()
+                    logger.removeHandler(h)
+        super().teardown()
+
+    def _create_logger(self, name: str, log_file: str, fmt: str, *, rotating: bool = False) -> Logger:
         """
         Create and return a logger with the given name and file.
-        Ensures handlers are not duplicated.
+        Replaces any existing file handler cleanly without leaking file descriptors.
         """
-        formatter = logging.Formatter(fmt, "%Y-%m-%d %H:%M:%S")
-        handler = logging.FileHandler(log_file)
-        handler.setFormatter(formatter)
-
         logger = logging.getLogger(name)
         logger.setLevel(logging.DEBUG)
 
-        # Prevent duplicate handlers if logger is re-initialized
-        if not logger.handlers:
-            logger.addHandler(handler)
+        for existing in list(logger.handlers):
+            with contextlib.suppress(Exception):
+                existing.flush()
+                existing.close()
+            logger.removeHandler(existing)
+
+        formatter = logging.Formatter(fmt, "%Y-%m-%d %H:%M:%S")
+        if rotating:
+            handler: logging.Handler = RotatingFileHandler(
+                log_file, maxBytes=_SYS_LOG_MAX_BYTES, backupCount=_SYS_LOG_BACKUP_COUNT, encoding="utf-8"
+            )
+        else:
+            handler = logging.FileHandler(log_file, encoding="utf-8")
+        handler.setFormatter(formatter)
+        logger.addHandler(handler)
 
         return logger
 
@@ -60,7 +86,8 @@ class LoggingModel(BaseModel):
         self._system_logger = self._create_logger(
             "system_logger",
             self._system_log_file,
-            "[%(asctime)s] [%(levelname)s] %(message)s"
+            "[%(asctime)s] [%(levelname)s] %(message)s",
+            rotating=True,
         )
 
     def _setup_update_logger(self, version: str, file_path: Optional[str] = None):
@@ -75,7 +102,7 @@ class LoggingModel(BaseModel):
         self._update_logger = self._create_logger(
             f"update_logger.v{version}",
             file_path,
-            "%(asctime)s %(levelname)s %(message)s"
+            "%(asctime)s %(levelname)s %(message)s",
         )
 
     def _setup_session_logger(self):
@@ -92,9 +119,18 @@ class LoggingModel(BaseModel):
             self._session_logger.export_session_log(self._app_config.SESSION_LOG_FILE)
 
     def clear_system_log(self):
-        """Truncate the system log file."""
-        if self._system_log_file:
-            open(self._system_log_file, "w").close()
+        """Safely truncate the system log file by closing/reopening handlers."""
+        if not self._system_log_file:
+            return
+        if self._system_logger is not None:
+            for h in list(self._system_logger.handlers):
+                with contextlib.suppress(Exception):
+                    h.flush()
+                    h.close()
+                self._system_logger.removeHandler(h)
+        with open(self._system_log_file, "w", encoding="utf-8"):
+            pass
+        self._setup_system_logger()
 
     # ---------------- Update session lifecycle ----------------
     def begin_update_session(self, target_version: str):

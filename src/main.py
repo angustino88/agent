@@ -34,8 +34,20 @@ def attach_parent_console() -> None:
         sys.stdin = open("CONIN$", "r", encoding="utf-8")
 
 
-# Command line sub-commands (`LabMango enroll|status|unenroll ...`) run without starting Qt.
-if __name__ == '__main__' and len(sys.argv) > 1 and sys.argv[1] in ("enroll", "status", "unenroll"):
+def _is_cli_invocation(argv: list[str]) -> bool:
+    """Return True when argv targets the headless CLI (including top-level --home or -h/--help)."""
+    if not argv:
+        return False
+    first = argv[0]
+    if first in ("enroll", "status", "unenroll", "-h", "--help"):
+        return True
+    if first == "--home" or first.startswith("--home="):
+        return True
+    return False
+
+
+# Command line sub-commands (`LabMango [--home ...] enroll|status|unenroll ...`) run without starting Qt.
+if __name__ == '__main__' and _is_cli_invocation(sys.argv[1:]):
     attach_parent_console()
     from src.agent_cli import main as agent_cli_main
     sys.exit(agent_cli_main(sys.argv[1:]))
@@ -49,6 +61,7 @@ from src.app.controller.main_controller import MainController
 from src.utils.single_instance import SingleInstance, InstanceScope
 from prj.config.builder.build_config import BuildConfig
 
+
 class LabMangoApp(QApplication):
     def __init__(self, sys_argv):
         super().__init__(sys_argv)
@@ -56,12 +69,20 @@ class LabMangoApp(QApplication):
         self.router = Router()
         self.router.register(route_name, MainModel, MainView, MainController)
         self.controller = self.router.resolve(route_name)
+        self.aboutToQuit.connect(self._on_about_to_quit)
         self.controller.view.main_window_view.show()
 
+    def _on_about_to_quit(self):
+        try:
+            self.router.teardown_all()
+        except Exception:
+            pass
+
+
 if __name__ == '__main__':
-        single_instance = "--skip-instance-check" not in sys.argv
-        instance_guard = SingleInstance(BuildConfig.APP_NAME, scope=InstanceScope.PER_USER)
-        instance_guard.acquire_or_exit(enable=single_instance, exit_code=0)
-        app = LabMangoApp(sys.argv)
-        app.setQuitOnLastWindowClosed(False)
-        app.exec()
+    single_instance = "--skip-instance-check" not in sys.argv
+    instance_guard = SingleInstance(BuildConfig.APP_NAME, scope=InstanceScope.PER_USER)
+    instance_guard.acquire_or_exit(enable=single_instance, exit_code=0)
+    app = LabMangoApp(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
+    sys.exit(app.exec())

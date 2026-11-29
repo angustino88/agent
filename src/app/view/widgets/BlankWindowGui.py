@@ -1,4 +1,3 @@
-from qt_embedded import resources
 # -*- coding: utf-8 -*-
 
 ################################################################################
@@ -16,15 +15,17 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QFont, QFontDatabase, QGradient, QIcon,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QApplication, QDialog, QSizePolicy, QWidget)
+from PySide6.QtWidgets import (QApplication, QDialog, QSizePolicy, QVBoxLayout,
+    QWidget)
+from qt_embedded import resources
 
 class Ui_BlankDialog(object):
     def setupUi(self, BlankDialog):
         if not BlankDialog.objectName():
             BlankDialog.setObjectName(u"BlankDialog")
-        BlankDialog.resize(593, 399)
-        BlankDialog.setMinimumSize(QSize(593, 399))
-        BlankDialog.setMaximumSize(QSize(65535, 65535))
+        BlankDialog.resize(640, 400)
+        self.blank_layout = QVBoxLayout(BlankDialog)
+        self.blank_layout.setObjectName(u"blank_layout")
 
         self.retranslateUi(BlankDialog)
 
@@ -32,6 +33,6 @@ class Ui_BlankDialog(object):
     # setupUi
 
     def retranslateUi(self, BlankDialog):
-        BlankDialog.setWindowTitle(QCoreApplication.translate("BlankDialog", u"Blank", None))
+        BlankDialog.setWindowTitle(QCoreApplication.translate("BlankDialog", u"Lab Mango", None))
     # retranslateUi
 

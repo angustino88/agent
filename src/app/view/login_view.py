@@ -1,37 +1,59 @@
-import keyboard
-import qdarktheme
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QDialog, QApplication
-from src.utils.metaclass import metaclass_factory
-from src.mvc.base_view import BaseView
-from src.mvc.event_logger import log_events
-from src.app.view.widgets.BlankWindowGui import Ui_BlankDialog
-from src.app.view.widgets.LoginGui import Ui_LoginDialog
+import contextlib
 from time import monotonic
 
+try:
+    import keyboard
+except ImportError:
+    keyboard = None
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QApplication, QDialog
+
+from src.app.theme import Theme
+from src.app.view.widgets.BlankWindowGui import Ui_BlankDialog
+from src.app.view.widgets.LoginGui import Ui_LoginDialog
+from src.mvc.base_view import BaseView
+from src.mvc.event_logger import log_events
+from src.utils.metaclass import metaclass_factory
+
+
 class BlankWindow(QDialog):
-    def __init__(self):
+    def __init__(self, dark_qss: str = ""):
         super().__init__()
         self.ui = Ui_BlankDialog()
         self.ui.setupUi(self)
+        self.setWindowFlags(
+            self.windowFlags()
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.FramelessWindowHint
+        )
+        if dark_qss:
+            self.setStyleSheet(dark_qss)
 
     def show_screen(self, screen):
-        self.move(screen.geometry().center())
+        self.setGeometry(screen.geometry())
         self.showFullScreen()
+        self.raise_()
 
     def close_screen(self):
         self.close()
 
+    def keyPressEvent(self, event):
+        event.ignore()
 
-@log_events('showEvent', 'closeEvent', logger_name='view.logger')
-class LoginView(QDialog, BaseView, metaclass = metaclass_factory(QDialog, BaseView)):
+
+@log_events("showEvent", "closeEvent", logger_name="view.logger")
+class LoginView(QDialog, BaseView, metaclass=metaclass_factory(QDialog, BaseView)):
     def __init__(self):
         super().__init__()
         self.ui = Ui_LoginDialog()
         self.ui.setupUi(self)
         self._hotkey_disabled = False
-        self._blank_screens = []
-        # secret pattern: double-click → long-press (>=600ms) within 2.5s window
+        self._blank_screens: list[BlankWindow] = []
+        self._suspended_windows: list = []
+        self._dark_qss: str = ""
+        # Debug-only escape pattern: double-click -> long-press (>=600ms) within 2.5s window.
+        # Disabled in production (requires app_debug_enabled=True).
         self._pattern_state = 0
         self._press_start_time = None
         self._pattern_timer = QTimer(self)
@@ -41,6 +63,7 @@ class LoginView(QDialog, BaseView, metaclass = metaclass_factory(QDialog, BaseVi
         self.ui.icon_btn.clicked.connect(self._on_icon_btn_clicked)
         self.ui.icon_btn.pressed.connect(self._on_icon_btn_pressed)
         self.ui.icon_btn.released.connect(self._on_icon_btn_released)
+        self.ui.error_label.hide()
 
     def init(self):
         self._app_config = self.model.config_model.app_config
@@ -49,91 +72,113 @@ class LoginView(QDialog, BaseView, metaclass = metaclass_factory(QDialog, BaseVi
         self._ui_init()
 
     def _ui_init(self):
-        self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.FramelessWindowHint)
-        self.ui.icon_btn.setEnabled(True)
-        self.ui.icon_btn.setFocusPolicy(Qt.NoFocus)
-        self.ui.icon_btn.setStyleSheet("""
-            QPushButton { border: none; background-color: transparent; }
-            QPushButton:hover { background-color: transparent; }
-            QPushButton:pressed { background-color: transparent; }
-        """)
+        self.setWindowFlags(
+            self.windowFlags()
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.FramelessWindowHint
+        )
+        self.ui.icon_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._dark_qss = Theme.load_qss("login_dark", asset_dir=self._app_config.ASSET_DIR)
+        self.setStyleSheet(self._dark_qss)
+        self.ui.login_input_edit.textChanged.connect(lambda _: self.set_error(""))
 
-    def _disable_hotkey(self, disabled):
-        if self._app_config_dynamic.app_debug_enabled:
+    def _disable_hotkey(self, disabled: bool) -> None:
+        if keyboard is None or self._app_config_dynamic.app_debug_enabled:
             return
-
-        if disabled:
-            keyboard.block_key('esc')
-            keyboard.block_key('alt')
-            keyboard.block_key('windows')
-            self._hotkey_disabled = True
-        else:
-            if self._hotkey_disabled:
-                keyboard.unblock_key('esc')
-                keyboard.unblock_key('alt')
-                keyboard.unblock_key('windows')
+        with contextlib.suppress(Exception):
+            if disabled:
+                keyboard.block_key("esc")
+                keyboard.block_key("alt")
+                keyboard.block_key("windows")
+                self._hotkey_disabled = True
+            elif self._hotkey_disabled:
+                keyboard.unblock_key("esc")
+                keyboard.unblock_key("alt")
+                keyboard.unblock_key("windows")
                 self._hotkey_disabled = False
 
-    def _suspend_all_windows(self):
-        """Temporarily hide all application windows and dialogs (non-destructive)."""
+    def _suspend_all_windows(self) -> None:
+        self._suspended_windows = []
         for widget in QApplication.topLevelWidgets():
+            if widget is self or widget in self._blank_screens:
+                continue
             try:
-                # Skip already hidden ones
-                if not widget.isVisible():
-                    continue
-
-                # Hide modal dialogs (opened via exec)
-                if isinstance(widget, QDialog):
-                    widget.hide()  # temporarily hide; keep loop running for later resume
-                    continue
-
-                # Hide normal windows
-                widget.hide()
+                if widget.isVisible():
+                    widget.hide()
+                    self._suspended_windows.append(widget)
             except Exception as e:
-                self._logger.exception(f"Failed to suspend {widget}: {e}")
+                self._logger.warning(f"[LoginView] Failed to suspend {widget}: {e}")
 
-    def show_screen(self):
+    def _restore_suspended_windows(self) -> None:
+        for widget in self._suspended_windows:
+            with contextlib.suppress(Exception):
+                widget.show()
+        self._suspended_windows.clear()
+
+    def _close_blank_screens(self) -> None:
+        for blank in self._blank_screens:
+            with contextlib.suppress(Exception):
+                blank.close_screen()
+        self._blank_screens.clear()
+
+    def show_screen(self) -> None:
+        self._close_blank_screens()
         self._suspend_all_windows()
-        qdarktheme.setup_theme('dark')
         self._disable_hotkey(True)
         self.clear_login_input()
+        self.set_error("")
+        self.set_busy(False)
+
         screens = QApplication.screens()
-        self.move(screens[0].geometry().center())
-        self.ui.widget.move(QApplication.primaryScreen().availableGeometry().center() - self.ui.widget.rect().center())
+        primary = QApplication.primaryScreen() or (screens[0] if screens else None)
+        if primary is not None:
+            self.setGeometry(primary.geometry())
         self.showFullScreen()
         self.raise_()
         self.activateWindow()
+        self.ui.login_input_edit.setFocus()
 
-        # Fill additional screens with blank windows
-        if len(screens) > 1:
-            for idx, screen in enumerate(screens[1:]):
-                blank = BlankWindow()
-                blank.show_screen(screen)
-                self._blank_screens.append(blank)
+        for screen in screens:
+            if screen is primary:
+                continue
+            blank = BlankWindow(self._dark_qss)
+            blank.show_screen(screen)
+            self._blank_screens.append(blank)
 
-    def close_screen(self):
-        qdarktheme.setup_theme('light')
+    def close_screen(self) -> None:
         self._disable_hotkey(False)
-        self.close()
+        self._close_blank_screens()
+        self.hide()
+        self._restore_suspended_windows()
 
-        #close blank screen if any
-        for blank_screen in self._blank_screens:
-            blank_screen.close_screen()
-        self._blank_screens.clear()
+    def set_error(self, message: str) -> None:
+        text = (message or "").strip()
+        self.ui.error_label.setText(text)
+        self.ui.error_label.setVisible(bool(text))
 
-    def get_login_input(self):
+    def set_busy(self, busy: bool, text: str = "Login") -> None:
+        self.ui.login_input_edit.setEnabled(not busy)
+        self.ui.login_btn.setEnabled(not busy)
+        self.ui.cancel_btn.setEnabled(not busy)
+        self.ui.login_btn.setText(text if busy else "Login")
+        if busy:
+            QApplication.processEvents()
+
+    def get_login_input(self) -> str:
         return self.ui.login_input_edit.text().strip()
 
-    def clear_login_input(self):
-        self.ui.login_input_edit.setText('')
+    def clear_login_input(self) -> None:
+        self.ui.login_input_edit.setText("")
 
-    def keyPressEvent(self, event):
-        if event.key() == Qt.Key.Key_Return:
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.ui.login_btn.click()
         else:
             event.ignore()
 
-    def _on_icon_btn_clicked(self):
+    def _on_icon_btn_clicked(self) -> None:
+        if not getattr(self, "_app_config_dynamic", None) or not self._app_config_dynamic.app_debug_enabled:
+            return
         if self._pattern_state == 0:
             self._pattern_state = 1
             self._pattern_timer.start()
@@ -144,26 +189,26 @@ class LoginView(QDialog, BaseView, metaclass = metaclass_factory(QDialog, BaseVi
             return
         self._reset_secret_pattern()
 
-    def _on_icon_btn_pressed(self):
+    def _on_icon_btn_pressed(self) -> None:
+        if not getattr(self, "_app_config_dynamic", None) or not self._app_config_dynamic.app_debug_enabled:
+            return
         if self._pattern_state == 2:
             self._press_start_time = monotonic()
             self._pattern_timer.start()
 
-    def _on_icon_btn_released(self):
+    def _on_icon_btn_released(self) -> None:
         if self._press_start_time is None:
             return
         held = monotonic() - self._press_start_time
         self._press_start_time = None
-        if self._pattern_state == 2 and held >= 0.6:
+        if self._pattern_state == 2 and held >= 0.6 and self._app_config_dynamic.app_debug_enabled:
             self._reset_secret_pattern()
             self.close_screen()
         else:
             self._reset_secret_pattern()
 
-    def _reset_secret_pattern(self):
+    def _reset_secret_pattern(self) -> None:
         self._pattern_state = 0
         self._press_start_time = None
-        try:
+        with contextlib.suppress(Exception):
             self._pattern_timer.stop()
-        except Exception:
-            pass

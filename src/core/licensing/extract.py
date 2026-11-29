@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 from typing import Any, Optional
 
-from ..monitoring.devices import HardwareId, normalize_hardware_id
+from ..monitoring.devices import HardwareId, normalize_hardware_id, strip_control_chars
 from .checks import ExtractFormat, LicenseCheck
 from .models import CarrierType, LicenseObservation
 
@@ -61,7 +61,10 @@ def _xml_records(text: str, records: str, fields: dict[str, str]) -> list[dict[s
         nodes = root.findall(records) if records not in (".", "") else [root]
     except SyntaxError as error:
         raise ExtractError(f"invalid records path: {error}") from None
-    return [{target: (node.findtext(source) or "").strip() for target, source in fields.items()} for node in nodes]
+    return [
+        {target: strip_control_chars(node.findtext(source) or "") for target, source in fields.items()}
+        for node in nodes
+    ]
 
 
 def _json_path(value: Any, path: str) -> list[Any]:
@@ -90,7 +93,7 @@ def _json_records(text: str, records: str, fields: dict[str, str]) -> list[dict[
         row = {}
         for target, source in fields.items():
             found = _json_path(item, source)
-            row[target] = "" if not found or found[0] is None else str(found[0]).strip()
+            row[target] = "" if not found or found[0] is None else strip_control_chars(str(found[0]))
         rows.append(row)
     return rows
 
@@ -98,7 +101,7 @@ def _json_records(text: str, records: str, fields: dict[str, str]) -> list[dict[
 def _text_records(text: str, records: str, fields: dict[str, str]) -> list[dict[str, str]]:
     pattern = re.compile(records, re.MULTILINE)
     return [
-        {target: (match.group(source) or "").strip() for target, source in fields.items()}
+        {target: strip_control_chars(match.group(source) or "") for target, source in fields.items()}
         for match in pattern.finditer(text)
     ]
 
@@ -107,7 +110,9 @@ def records_from_output(output: Any, check: LicenseCheck) -> list[dict[str, str]
     """``output`` is bytes for command/file probes, a ``{name: value}`` dict for registry probes."""
     spec = check.extract
     if spec.format == ExtractFormat.VALUES:
-        rows = [{t: str(output.get(s, "") or "").strip() for t, s in spec.fields.items()}] if output else []
+        rows = (
+            [{t: strip_control_chars(str(output.get(s, "") or "")) for t, s in spec.fields.items()}] if output else []
+        )
     else:
         text = decode(output, check.probe.encoding)
         if spec.format == ExtractFormat.XML:

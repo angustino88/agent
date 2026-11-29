@@ -16,6 +16,7 @@ from src.app.model.types.booking import Booking
 from src.app.model.types.login_event import LoginEvent
 from src.app.model.types.login_info import LoginInfo
 from src.app.model.types.remote_session import RemoteSession
+from src.app.view.ui_dispatch import UiDispatcher
 from src.mvc.base_controller import BaseController
 from src.mvc.slot_guard import slot_guard
 from src.mvc.task_schedule import task
@@ -31,6 +32,7 @@ class RemoteSessionCtrl(BaseController):
         self._login_info: Optional[LoginInfo] = None
         self._session: Optional[RemoteSession] = None
         self._login_at: Optional[datetime] = None
+        self._ui: Optional[UiDispatcher] = None
 
     def init(self):
         self._logger = self.model.logging_model.system_logger
@@ -41,12 +43,17 @@ class RemoteSessionCtrl(BaseController):
         self._message_box = self.view.message_box
         self._session_info_view = self.view.session_info_view
         self._main_window_view = self.view.main_window_view
+        self._ui = UiDispatcher(self._session_info_view)
 
         self._timer = SessionTimer(self._backend_model)
         self._timer.exception.connect(self._log_exception)
         self._timer.expired.connect(self._on_expired)
-        self._timer.minutes_left_changed.connect(self._on_minutes_left_changed)
-        self._timer.ends_at_changed.connect(self._on_ends_at_changed)
+        self._timer.minutes_left_changed.connect(
+            lambda mins: self._ui.invoke(lambda m=mins: self._on_minutes_left_changed(m))
+        )
+        self._timer.ends_at_changed.connect(
+            lambda dt: self._ui.invoke(lambda d=dt: self._on_ends_at_changed(d))
+        )
 
         ui = self._session_info_view.ui
         ui.end_booking_btn.clicked.connect(self.end_booking)
@@ -55,8 +62,8 @@ class RemoteSessionCtrl(BaseController):
         self._main_window_view.ui.session_info_btn.clicked.connect(self.show_dialog)
 
         self.expose_get("remote_session", lambda: self._session)
-        self.bus_subscribe("session:start", lambda payload: self.start_session(*payload))
-        self.bus_subscribe("session:end", lambda _: self.end_session())
+        self.bus_subscribe("session:start", lambda payload: self._ui.invoke(lambda: self.start_session(*payload)))
+        self.bus_subscribe("session:end", lambda _: self._ui.invoke(self.end_session))
         self.bus_subscribe("booking:changed", lambda _: self._timer.recheck_now())
 
     # ------------------------------------------------------------------ helpers
@@ -65,7 +72,7 @@ class RemoteSessionCtrl(BaseController):
         self._logger.exception(e)
 
     def _show_error(self, e: Exception) -> None:
-        self._message_box.error(e, parent=self._session_info_view)
+        self._message_box.error(e, parent=self._session_info_view, block=True)
 
     def _temporary_duration(self) -> timedelta:
         """Ten minutes when the backend and web app answer; an hour otherwise (or in safe mode)."""
@@ -96,13 +103,21 @@ class RemoteSessionCtrl(BaseController):
 
     def _on_minutes_left_changed(self, minutes_left: int) -> None:
         self._session_info_view.set_minutes_left(minutes_left)
-        for minutes in WARN_AT_MINUTES:
-            if minutes_left <= minutes and minutes not in self._warned_at:
-                plural = "s" if minutes > 1 else ""
-                self.view.show_notification(f"Your session will disconnect in less than {minutes} minute{plural}")
-                self._warned_at.add(minutes)
+        if hasattr(self._main_window_view, "set_session_status"):
+            self._main_window_view.set_session_status(self._session, minutes_left=minutes_left)
         if minutes_left > max(WARN_AT_MINUTES):
             self._warned_at.clear()
+            return
+        # Fire at most one toast per tick (the tightest threshold crossed) and mark looser ones seen.
+        crossed = [m for m in WARN_AT_MINUTES if minutes_left <= m and m not in self._warned_at]
+        if crossed:
+            tightest = min(crossed)
+            self._warned_at.update(crossed)
+            plural = "s" if tightest > 1 else ""
+            self.view.show_notification(
+                f"Your session will disconnect in less than {tightest} minute{plural}.",
+                title="Session Expiring",
+            )
 
     def _on_ends_at_changed(self, ends_at: datetime) -> None:
         if self._session:
@@ -114,8 +129,8 @@ class RemoteSessionCtrl(BaseController):
 
     def start_session(self, login_info: LoginInfo, booking: Optional[Booking]) -> None:
         if self._session is not None:
-            self._logger.warning("[RemoteSession] start_session while a session is open; ignored")
-            return
+            self._logger.warning("[RemoteSession] Ending previous session before starting new one")
+            self.end_session()
         self._login_info = login_info
         self._login_at = datetime.now()
         self._session = RemoteSession(
@@ -133,15 +148,15 @@ class RemoteSessionCtrl(BaseController):
         )
         self._logger.info(f"[RemoteSession] Started {self._session}")
         self._warned_at.clear()
-        self._timer.start(self._session, temporary_duration=self._temporary_duration())
+        temp_duration = None if self._session.has_booking else self._temporary_duration()
+        self._timer.start(self._session, temporary_duration=temp_duration)
         self.bus_emit("session:started", self._session)
 
         view = self._session_info_view
         view.clear_info()
         view.set_session(self._session, ends_at=self._timer.ends_at)
-        view.ui.refresh_booking_btn.setEnabled(self._session.has_booking)
-        view.ui.update_booking_btn.setEnabled(self._session.has_booking)
-        view.ui.end_booking_btn.setEnabled(self._session.has_booking)
+        if hasattr(self._main_window_view, "set_session_status"):
+            self._main_window_view.set_session_status(self._session)
         view.show_dialog()
 
     def end_session(self) -> None:
@@ -156,10 +171,13 @@ class RemoteSessionCtrl(BaseController):
             f"[RemoteSession] Ended booking={session.booking_code or '-'} user={session.remote_user} "
             f"total={int((logout_at - login_at).total_seconds())}s active={int(active_seconds)}s"
         )
-        self.bus_emit("session:ended")
         self._session = None
         self._login_info = None
-        self._main_window_view.set_admin_enabled(True)
+        self.bus_emit("session:ended")
+        self._main_window_view.set_admin_enabled(False)
+        if hasattr(self._main_window_view, "set_session_status"):
+            self._main_window_view.set_session_status(None)
+        self._session_info_view.clear_info()
         self._session_info_view.close()
 
     def _record_session(
@@ -190,25 +208,29 @@ class RemoteSessionCtrl(BaseController):
     @slot_guard(on_exception=_show_error)
     def end_booking(self):
         if self._session is None or not self._session.has_booking:
-            self._message_box.info("No running booking to end.", parent=self._session_info_view)
+            self._message_box.info("No running booking to end.", parent=self._session_info_view, block=True)
             return
         box = QMessageBox(self._session_info_view)
-        box.setIcon(QMessageBox.Question)
-        box.setWindowTitle("End booking")
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("End Booking")
         box.setText("End the current booking now?")
         box.setInformativeText("The booking will be completed and cannot be resumed.")
-        confirm = box.addButton("End booking", QMessageBox.AcceptRole)
-        box.addButton(QMessageBox.Cancel)
-        box.setDefaultButton(confirm)
+        confirm = box.addButton("End Booking", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(cancel)
         box.setMinimumWidth(400)
         box.adjustSize()
         box.exec()
         if box.clickedButton() != confirm:
             return
         self._backend_model.complete_booking(self._session.booking_code)
+        self._message_box.info("The booking has been ended.", parent=self._session_info_view, block=True)
         self._timer.recheck_now()
-        self._message_box.info("The booking has been ended.", parent=self._session_info_view)
 
     @slot_guard(on_exception=_show_error)
     def refresh_booking(self):
+        if self._session is None or not self._session.has_booking:
+            return
         self._timer.recheck_now()
+        if hasattr(self._session_info_view, "set_status_hint"):
+            self._session_info_view.set_status_hint("Refreshing booking from Lab Mango...")

@@ -127,3 +127,27 @@ def test_new_generation_forces_a_snapshot(reporter, session, clock):
     session.queue(200, ack(2))
     assert reporter.report([device()]) is not None
     assert bodies(session)[1]["generation_key"].startswith("2222")
+
+
+def test_generation_mismatch_409_invalidates_cached_policy(reporter, session, clock):
+    session.queue(200, POLICY, {"ETag": '"1"'}).queue(
+        409, {"error": {"code": "observation_generation_mismatch", "message": "stale generation"}}
+    )
+    assert reporter.report([device()]) is None
+    assert reporter.policy is None
+
+    new_policy = {"data": {**POLICY["data"], "generation_key": "33333333-3333-3333-3333-333333333333"}}
+    session.queue(200, new_policy, {"ETag": '"2"'}).queue(200, ack(2))
+    clock.now += 1
+    assert reporter.report([device()]) is not None
+    assert bodies(session)[1]["generation_key"].startswith("3333")
+
+
+def test_payload_too_large_413_clears_pending_batch(reporter, session, clock):
+    session.queue(200, POLICY).queue(413, {"error": {"code": "payload_too_large", "message": "too big"}})
+    assert reporter.report([device()]) is None
+    clock.now += 1
+    session.queue(200, ack(2))
+    assert reporter.report([device()]) is not None
+    keys = [s.headers["Idempotency-Key"] for s in session.sent if s.url.endswith("/report")]
+    assert len(keys) == 2 and keys[0] != keys[1]

@@ -6,14 +6,14 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>560</width>
+    <width>620</width>
     <height>440</height>
    </rect>
   </property>
   <property name="minimumSize">
    <size>
-    <width>560</width>
-    <height>440</height>
+    <width>520</width>
+    <height>360</height>
    </size>
   </property>
   <property name="windowTitle">
@@ -23,183 +23,221 @@
    <iconset resource="../../../../qt_embedded/resources.qrc">
     <normaloff>:/icons/update.svg</normaloff>:/icons/update.svg</iconset>
   </property>
-  <layout class="QVBoxLayout" name="main_vbox">
+  <layout class="QVBoxLayout" name="root_layout">
    <property name="spacing">
-    <number>10</number>
+    <number>0</number>
    </property>
    <property name="leftMargin">
-    <number>16</number>
+    <number>0</number>
    </property>
    <property name="topMargin">
-    <number>14</number>
+    <number>0</number>
    </property>
    <property name="rightMargin">
-    <number>16</number>
+    <number>0</number>
    </property>
    <property name="bottomMargin">
-    <number>14</number>
+    <number>0</number>
    </property>
    <item>
-    <layout class="QHBoxLayout" name="header_hbox">
+    <widget class="QWidget" name="header_widget" native="true">
+     <property name="role" stdset="0">
+      <string>header</string>
+     </property>
+     <layout class="QHBoxLayout" name="header_layout">
+      <property name="spacing">
+       <number>14</number>
+      </property>
+      <property name="leftMargin">
+       <number>20</number>
+      </property>
+      <property name="topMargin">
+       <number>16</number>
+      </property>
+      <property name="rightMargin">
+       <number>20</number>
+      </property>
+      <property name="bottomMargin">
+       <number>14</number>
+      </property>
+      <item>
+       <widget class="QLabel" name="icon_label">
+        <property name="minimumSize">
+         <size>
+          <width>48</width>
+          <height>48</height>
+         </size>
+        </property>
+        <property name="maximumSize">
+         <size>
+          <width>48</width>
+          <height>48</height>
+         </size>
+        </property>
+        <property name="pixmap">
+         <pixmap resource="../../../../qt_embedded/resources.qrc">:/icons/mango.svg</pixmap>
+        </property>
+        <property name="scaledContents">
+         <bool>true</bool>
+        </property>
+        <property name="alignment">
+         <set>Qt::AlignmentFlag::AlignCenter</set>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <layout class="QVBoxLayout" name="header_text_layout">
+        <property name="spacing">
+         <number>2</number>
+        </property>
+        <item>
+         <widget class="QLabel" name="name_label">
+          <property name="text">
+           <string>Lab Mango Agent</string>
+          </property>
+          <property name="role" stdset="0">
+           <string>dialog-title</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QLabel" name="version_label">
+          <property name="text">
+           <string>Current version</string>
+          </property>
+          <property name="role" stdset="0">
+           <string>hint</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item>
+       <spacer name="header_spacer">
+        <property name="orientation">
+         <enum>Qt::Orientation::Horizontal</enum>
+        </property>
+        <property name="sizeHint" stdset="0">
+         <size>
+          <width>20</width>
+          <height>20</height>
+         </size>
+        </property>
+       </spacer>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <layout class="QVBoxLayout" name="body_layout">
      <property name="spacing">
-      <number>12</number>
+      <number>10</number>
+     </property>
+     <property name="leftMargin">
+      <number>20</number>
+     </property>
+     <property name="topMargin">
+      <number>14</number>
+     </property>
+     <property name="rightMargin">
+      <number>20</number>
+     </property>
+     <property name="bottomMargin">
+      <number>16</number>
      </property>
      <item>
-      <widget class="QLabel" name="icon_label">
-       <property name="minimumSize">
-        <size>
-         <width>48</width>
-         <height>48</height>
-        </size>
-       </property>
-       <property name="maximumSize">
-        <size>
-         <width>48</width>
-         <height>48</height>
-        </size>
-       </property>
+      <widget class="QLabel" name="stage_label">
        <property name="text">
-        <string/>
+        <string>Ready to check for updates.</string>
        </property>
-       <property name="pixmap">
-        <pixmap resource="../../../../qt_embedded/resources.qrc">:/icons/mango.svg</pixmap>
-       </property>
-       <property name="scaledContents">
-        <bool>true</bool>
+       <property name="role" stdset="0">
+        <string>hint</string>
        </property>
       </widget>
      </item>
      <item>
-      <layout class="QVBoxLayout" name="title_vbox">
+      <widget class="QProgressBar" name="progress_bar">
+       <property name="minimum">
+        <number>0</number>
+       </property>
+       <property name="maximum">
+        <number>100</number>
+       </property>
+       <property name="value">
+        <number>0</number>
+       </property>
+       <property name="textVisible">
+        <bool>false</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPlainTextEdit" name="console_output">
+       <property name="readOnly">
+        <bool>true</bool>
+       </property>
+       <property name="role" stdset="0">
+        <string>console-update</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <layout class="QHBoxLayout" name="footer_layout">
        <property name="spacing">
-        <number>1</number>
+        <number>8</number>
        </property>
        <item>
-        <widget class="QLabel" name="name_label">
-         <property name="text">
-          <string>xxx</string>
+        <spacer name="footer_spacer">
+         <property name="orientation">
+          <enum>Qt::Orientation::Horizontal</enum>
          </property>
-         <property name="role" stdset="0">
-          <string>dialog-title</string>
+         <property name="sizeHint" stdset="0">
+          <size>
+           <width>40</width>
+           <height>20</height>
+          </size>
+         </property>
+        </spacer>
+       </item>
+       <item>
+        <widget class="QPushButton" name="cancel_btn">
+         <property name="text">
+          <string>Close</string>
+         </property>
+         <property name="autoDefault">
+          <bool>false</bool>
+         </property>
+         <property name="variant" stdset="0">
+          <string>secondary</string>
          </property>
         </widget>
        </item>
        <item>
-        <widget class="QLabel" name="version_label">
-         <property name="text">
-          <string>Version x.x.x</string>
+        <widget class="QPushButton" name="update_btn">
+         <property name="enabled">
+          <bool>false</bool>
          </property>
-         <property name="role" stdset="0">
-          <string>hint</string>
+         <property name="text">
+          <string>Update</string>
+         </property>
+         <property name="autoDefault">
+          <bool>false</bool>
+         </property>
+         <property name="variant" stdset="0">
+          <string>primary</string>
          </property>
         </widget>
        </item>
       </layout>
      </item>
-     <item>
-      <spacer name="header_spacer">
-       <property name="orientation">
-        <enum>Qt::Orientation::Horizontal</enum>
-       </property>
-       <property name="sizeHint" stdset="0">
-        <size>
-         <width>40</width>
-         <height>20</height>
-        </size>
-       </property>
-      </spacer>
-     </item>
-    </layout>
-   </item>
-   <item>
-    <widget class="QPlainTextEdit" name="console_output">
-     <property name="sizePolicy">
-      <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
-       <horstretch>0</horstretch>
-       <verstretch>1</verstretch>
-      </sizepolicy>
-     </property>
-     <property name="minimumSize">
-      <size>
-       <width>0</width>
-       <height>220</height>
-      </size>
-     </property>
-     <property name="textInteractionFlags">
-      <set>Qt::TextInteractionFlag::TextSelectableByKeyboard|Qt::TextInteractionFlag::TextSelectableByMouse</set>
-     </property>
-     <property name="backgroundVisible">
-      <bool>false</bool>
-     </property>
-     <property name="role" stdset="0">
-      <string>console-update</string>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <widget class="QFrame" name="separator_bottom">
-     <property name="frameShape">
-      <enum>QFrame::Shape::HLine</enum>
-     </property>
-     <property name="frameShadow">
-      <enum>QFrame::Shadow::Sunken</enum>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <layout class="QHBoxLayout" name="footer_hbox">
-     <property name="spacing">
-      <number>8</number>
-     </property>
-     <item>
-      <spacer name="footer_spacer">
-       <property name="orientation">
-        <enum>Qt::Orientation::Horizontal</enum>
-       </property>
-       <property name="sizeHint" stdset="0">
-        <size>
-         <width>40</width>
-         <height>20</height>
-        </size>
-       </property>
-      </spacer>
-     </item>
-     <item>
-      <widget class="QPushButton" name="update_btn">
-       <property name="minimumSize">
-        <size>
-         <width>110</width>
-         <height>34</height>
-        </size>
-       </property>
-       <property name="text">
-        <string>Update</string>
-       </property>
-       <property name="variant" stdset="0">
-        <string>primary</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QPushButton" name="cancel_btn">
-       <property name="minimumSize">
-        <size>
-         <width>110</width>
-         <height>34</height>
-        </size>
-       </property>
-       <property name="text">
-        <string>Cancel</string>
-       </property>
-       <property name="variant" stdset="0">
-        <string>secondary</string>
-       </property>
-      </widget>
-     </item>
     </layout>
    </item>
   </layout>
  </widget>
+ <tabstops>
+  <tabstop>update_btn</tabstop>
+  <tabstop>cancel_btn</tabstop>
+ </tabstops>
  <resources>
   <include location="../../../../qt_embedded/resources.qrc"/>
  </resources>

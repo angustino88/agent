@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from PySide6.QtWidgets import QApplication, QMessageBox
+
 from src.app.model.types.booking import BookingAction
 from src.app.model.types.remote_session import RemoteSession
 from src.mvc.base_controller import BaseController
@@ -20,7 +22,7 @@ class BookingUpdateCtrl(BaseController):
 
     def _show_error(self, e: Exception) -> None:
         self._logger.warning(f"[BookingUpdate] {e}")
-        self._message_box.error(e, parent=self._booking_update_view)
+        self._message_box.error(e, parent=self._booking_update_view, block=True)
 
     def _running_session(self) -> RemoteSession:
         session = self.bus_request("get:remote_session")
@@ -35,18 +37,31 @@ class BookingUpdateCtrl(BaseController):
         view.set_minimum_ends_at_now()
         view.set_window(session.starts_at, session.ends_at)
         view.set_action(BookingAction.EXTEND)
-        view.show()
+        view.exec()
 
     @slot_guard(on_exception=_show_error)
     def close_dialog(self):
-        self._booking_update_view.close()
+        self._booking_update_view.reject()
 
     @slot_guard(on_exception=_show_error)
     def apply(self):
         view = self._booking_update_view
         code = self._running_session().booking_code
         action = view.get_action()
+        if action is BookingAction.COMPLETE:
+            box = QMessageBox(view)
+            box.setIcon(QMessageBox.Icon.Question)
+            box.setWindowTitle("End Booking")
+            box.setText("End the current booking now?")
+            box.setInformativeText("The booking will be completed and cannot be resumed.")
+            confirm = box.addButton("End Booking", QMessageBox.ButtonRole.DestructiveRole)
+            cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+            box.setDefaultButton(cancel)
+            box.exec()
+            if box.clickedButton() != confirm:
+                return
         view.set_update_enabled(False)
+        QApplication.processEvents()
         try:
             if action is BookingAction.EXTEND:
                 ends_at = view.get_ends_at()
@@ -59,6 +74,6 @@ class BookingUpdateCtrl(BaseController):
                 message = "The booking has been ended."
         finally:
             view.set_update_enabled(True)
+        self._message_box.info(message, parent=view, block=True)
+        view.accept()
         self.bus_emit("booking:changed")
-        self._message_box.info(message, parent=view)
-        self.close_dialog()

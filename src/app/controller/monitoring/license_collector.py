@@ -33,6 +33,7 @@ from src.core.licensing import (
     preset_executables,
     run_check,
 )
+from src.core.licensing.checks import KEY_PATTERN
 from src.core.licensing.probes import default_allowed_roots
 
 Runner = Callable[[LicenseCheck, SafetyPolicy], CheckResult]
@@ -97,7 +98,12 @@ class LicenseCollector:
             for key, reason in rejected.items():
                 self._log("warning", f"check '{key}' rejected: {reason}")
                 revision = revisions.get(key)
-                if isinstance(revision, int) and revision >= 1:  # only a check the backend can identify
+                if (
+                    KEY_PATTERN.match(key)
+                    and not isinstance(revision, bool)
+                    and isinstance(revision, int)
+                    and revision >= 1
+                ):  # only a check the backend can identify
                     self._report(self._rejected_result(key, reason, revision))
         checks, source = (
             (backend_checks, "backend") if backend_checks is not None else (self._builtin_checks(), "builtin")

@@ -155,7 +155,7 @@ def _probe(data: Any) -> Probe:
     if kind not in ProbeType.ALL:
         raise InvalidCheck(f"unsupported probe type '{kind}'")
     timeout = data.get("timeout_s", 20)
-    if not isinstance(timeout, int) or not 1 <= timeout <= MAX_TIMEOUT_S:
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= MAX_TIMEOUT_S:
         raise InvalidCheck(f"'timeout_s' must be 1..{MAX_TIMEOUT_S}")
     probe = Probe(
         type=kind,
@@ -257,9 +257,9 @@ def parse_check(data: Any) -> LicenseCheck:
         raise InvalidCheck("'key' must be a lowercase slug of at most 32 characters")
     revision = data.get("revision", 1)
     interval = data.get("interval_minutes", 360)
-    if not isinstance(revision, int) or revision < 1:
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
         raise InvalidCheck("'revision' must be a positive integer")
-    if not isinstance(interval, int) or interval < MIN_INTERVAL_MINUTES:
+    if isinstance(interval, bool) or not isinstance(interval, int) or interval < MIN_INTERVAL_MINUTES:
         raise InvalidCheck(f"'interval_minutes' must be at least {MIN_INTERVAL_MINUTES}")
     probe = _probe(data.get("probe"))
     extract = _extract(data.get("extract"), probe)

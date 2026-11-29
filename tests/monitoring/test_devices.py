@@ -47,3 +47,12 @@ def test_discovery_offers_usb_hardware_not_interfaces_or_system_devices():
 def test_interface_name_follows_backend_catalog_spelling():
     assert pick_interface_name(["Ethernet", "usb"], "USB") == "usb"
     assert pick_interface_name([], "USB") == "USB"
+
+
+def test_control_characters_are_sanitized_in_device_fields():
+    device = pnp_device("USB\\VID_1248&PID_1073\\001\x00\r\n", "Vector\tVN1630A\x07\nPro")
+    assert device is not None
+    assert "\x00" not in device.pnp_id and "\r" not in device.pnp_id and "\n" not in device.pnp_id
+    assert device.name == "Vector VN1630A Pro"
+    body = device.to_body()
+    assert "\x07" not in body["name"] and "\t" not in body["name"]

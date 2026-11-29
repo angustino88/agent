@@ -25,14 +25,23 @@ class SessionLogOutbox:
         self._max = max_entries
         self._logger = logger
         self._lock = threading.Lock()
+        self._flush_lock = threading.Lock()
         self.dropped = 0
 
     def _read(self) -> list[dict]:
         try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
-            return [e for e in data if isinstance(e, dict) and e.get("event_key")] if isinstance(data, list) else []
-        except (OSError, ValueError):
+            raw = self._path.read_text(encoding="utf-8")
+        except FileNotFoundError:
             return []
+        except OSError as error:
+            self._log("warning", f"[SessionLogOutbox] could not read {self._path}: {error}")
+            return []
+        try:
+            data = json.loads(raw)
+        except ValueError as error:
+            self._log("warning", f"[SessionLogOutbox] corrupt outbox JSON in {self._path}; resetting: {error}")
+            return []
+        return [e for e in data if isinstance(e, dict) and e.get("event_key")] if isinstance(data, list) else []
 
     def _write(self, entries: list[dict]) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
@@ -57,25 +66,32 @@ class SessionLogOutbox:
                 entries = entries[overflow:]
             self._write(entries)
 
-    def _remove(self, event_key: str) -> None:
+    def _remove(self, event_key: str, *, dropped: bool = False) -> None:
         with self._lock:
+            if dropped:
+                self.dropped += 1
             self._write([e for e in self._read() if e.get("event_key") != event_key])
 
     def flush(self, client: AgentApiClient, *, limit: Optional[int] = None) -> int:
         """Send pending logs oldest first; stop at the first transient failure. Returns sent count."""
-        sent = 0
-        for entry in self.pending()[: limit or None]:
-            key = str(entry.get("event_key"))
-            try:
-                client.record_session_log(entry)
-            except (errors.Conflict, errors.ValidationFailed) as error:
-                self.dropped += 1
-                self._log("warning", f"[SessionLogOutbox] rejected event_key={key}: {error}")
+        with self._flush_lock:
+            sent = 0
+            for entry in self.pending()[: limit or None]:
+                key = str(entry.get("event_key"))
+                try:
+                    client.record_session_log(entry)
+                except (errors.Unauthenticated, errors.NotEnrolled) as error:
+                    self._log("info", f"[SessionLogOutbox] deferred ({len(self.pending())} pending): {error}")
+                    break
+                except errors.AgentApiError as error:
+                    if not error.is_retryable and not (
+                        isinstance(error, errors.Conflict) and error.code == "request_in_progress"
+                    ):
+                        self._log("warning", f"[SessionLogOutbox] rejected event_key={key}: {error}")
+                        self._remove(key, dropped=True)
+                        continue
+                    self._log("info", f"[SessionLogOutbox] deferred ({len(self.pending())} pending): {error}")
+                    break
                 self._remove(key)
-                continue
-            except errors.AgentApiError as error:
-                self._log("info", f"[SessionLogOutbox] deferred ({len(self.pending())} pending): {error}")
-                break
-            self._remove(key)
-            sent += 1
-        return sent
+                sent += 1
+            return sent

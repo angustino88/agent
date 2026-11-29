@@ -15,8 +15,9 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QFont, QFontDatabase, QGradient, QIcon,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QGroupBox,
-    QLabel, QLineEdit, QPushButton, QSizePolicy,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFormLayout,
+    QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QPushButton, QSizePolicy, QSpacerItem, QVBoxLayout,
     QWidget)
 from qt_embedded import resources
 
@@ -24,70 +25,157 @@ class Ui_SettingsDialog(object):
     def setupUi(self, SettingsDialog):
         if not SettingsDialog.objectName():
             SettingsDialog.setObjectName(u"SettingsDialog")
-        SettingsDialog.resize(370, 220)
-        SettingsDialog.setMinimumSize(QSize(370, 220))
-        SettingsDialog.setMaximumSize(QSize(370, 220))
+        SettingsDialog.resize(480, 280)
+        SettingsDialog.setMinimumSize(QSize(440, 255))
         icon = QIcon()
         icon.addFile(u":/icons/gear.svg", QSize(), QIcon.Mode.Normal, QIcon.State.Off)
         SettingsDialog.setWindowIcon(icon)
-        self.settings_group = QGroupBox(SettingsDialog)
-        self.settings_group.setObjectName(u"settings_group")
-        self.settings_group.setEnabled(True)
-        self.settings_group.setGeometry(QRect(10, 10, 351, 141))
-        self.label_1 = QLabel(self.settings_group)
-        self.label_1.setObjectName(u"label_1")
-        self.label_1.setGeometry(QRect(10, 30, 91, 18))
-        self.label_2 = QLabel(self.settings_group)
-        self.label_2.setObjectName(u"label_2")
-        self.label_2.setGeometry(QRect(10, 68, 101, 18))
-        self.sharing_dir_edit = QLineEdit(self.settings_group)
+        self.root_layout = QVBoxLayout(SettingsDialog)
+        self.root_layout.setSpacing(14)
+        self.root_layout.setObjectName(u"root_layout")
+        self.root_layout.setContentsMargins(18, 16, 18, 16)
+        self.title_label = QLabel(SettingsDialog)
+        self.title_label.setObjectName(u"title_label")
+
+        self.root_layout.addWidget(self.title_label)
+
+        self.settings_card = QFrame(SettingsDialog)
+        self.settings_card.setObjectName(u"settings_card")
+        self.card_layout = QVBoxLayout(self.settings_card)
+        self.card_layout.setSpacing(12)
+        self.card_layout.setObjectName(u"card_layout")
+        self.card_layout.setContentsMargins(16, 14, 16, 14)
+        self.section_heading = QLabel(self.settings_card)
+        self.section_heading.setObjectName(u"section_heading")
+
+        self.card_layout.addWidget(self.section_heading)
+
+        self.settings_form = QFormLayout()
+        self.settings_form.setObjectName(u"settings_form")
+        self.settings_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignTrailing|Qt.AlignmentFlag.AlignVCenter)
+        self.settings_form.setHorizontalSpacing(12)
+        self.settings_form.setVerticalSpacing(10)
+        self.label_debug = QLabel(self.settings_card)
+        self.label_debug.setObjectName(u"label_debug")
+
+        self.settings_form.setWidget(0, QFormLayout.ItemRole.LabelRole, self.label_debug)
+
+        self.debug_enabled_checkbox = QCheckBox(self.settings_card)
+        self.debug_enabled_checkbox.setObjectName(u"debug_enabled_checkbox")
+
+        self.settings_form.setWidget(0, QFormLayout.ItemRole.FieldRole, self.debug_enabled_checkbox)
+
+        self.label_sharing = QLabel(self.settings_card)
+        self.label_sharing.setObjectName(u"label_sharing")
+
+        self.settings_form.setWidget(1, QFormLayout.ItemRole.LabelRole, self.label_sharing)
+
+        self.dir_row = QHBoxLayout()
+        self.dir_row.setSpacing(6)
+        self.dir_row.setObjectName(u"dir_row")
+        self.sharing_dir_edit = QLineEdit(self.settings_card)
         self.sharing_dir_edit.setObjectName(u"sharing_dir_edit")
-        self.sharing_dir_edit.setGeometry(QRect(120, 68, 231, 22))
-        self.sharing_dir_edit.setStyleSheet(u"font: 8pt \"MS Shell Dlg 2\";")
-        self.sharing_dir_edit.setReadOnly(False)
-        self.debug_enabled_combo = QComboBox(self.settings_group)
-        self.debug_enabled_combo.setObjectName(u"debug_enabled_combo")
-        self.debug_enabled_combo.setGeometry(QRect(120, 30, 101, 24))
-        self.label_3 = QLabel(self.settings_group)
-        self.label_3.setObjectName(u"label_3")
-        self.label_3.setGeometry(QRect(10, 104, 101, 18))
-        self.user_quota_btn = QPushButton(self.settings_group)
+
+        self.dir_row.addWidget(self.sharing_dir_edit)
+
+        self.browse_dir_btn = QPushButton(self.settings_card)
+        self.browse_dir_btn.setObjectName(u"browse_dir_btn")
+        self.browse_dir_btn.setAutoDefault(False)
+
+        self.dir_row.addWidget(self.browse_dir_btn)
+
+
+        self.settings_form.setLayout(1, QFormLayout.ItemRole.FieldRole, self.dir_row)
+
+        self.label_quota = QLabel(self.settings_card)
+        self.label_quota.setObjectName(u"label_quota")
+
+        self.settings_form.setWidget(2, QFormLayout.ItemRole.LabelRole, self.label_quota)
+
+        self.quota_row = QHBoxLayout()
+        self.quota_row.setObjectName(u"quota_row")
+        self.user_quota_btn = QPushButton(self.settings_card)
         self.user_quota_btn.setObjectName(u"user_quota_btn")
-        self.user_quota_btn.setGeometry(QRect(120, 102, 51, 22))
-        font = QFont()
-        font.setPointSize(8)
-        font.setBold(True)
-        self.user_quota_btn.setFont(font)
-        self.user_quota_btn.setCheckable(True)
-        self.save_btn = QPushButton(SettingsDialog)
-        self.save_btn.setObjectName(u"save_btn")
-        self.save_btn.setGeometry(QRect(170, 170, 90, 31))
-        font1 = QFont()
-        font1.setPointSize(9)
-        font1.setBold(True)
-        self.save_btn.setFont(font1)
-        self.save_btn.setCheckable(True)
+        self.user_quota_btn.setAutoDefault(False)
+
+        self.quota_row.addWidget(self.user_quota_btn)
+
+        self.quota_spacer = QSpacerItem(40, 20, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.quota_row.addItem(self.quota_spacer)
+
+
+        self.settings_form.setLayout(2, QFormLayout.ItemRole.FieldRole, self.quota_row)
+
+
+        self.card_layout.addLayout(self.settings_form)
+
+
+        self.root_layout.addWidget(self.settings_card)
+
+        self.footer_row = QHBoxLayout()
+        self.footer_row.setSpacing(8)
+        self.footer_row.setObjectName(u"footer_row")
+        self.footer_spacer = QSpacerItem(40, 20, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.footer_row.addItem(self.footer_spacer)
+
         self.cancel_btn = QPushButton(SettingsDialog)
         self.cancel_btn.setObjectName(u"cancel_btn")
-        self.cancel_btn.setGeometry(QRect(270, 170, 90, 31))
-        self.cancel_btn.setFont(font1)
-        self.cancel_btn.setCheckable(True)
+        self.cancel_btn.setAutoDefault(False)
+
+        self.footer_row.addWidget(self.cancel_btn)
+
+        self.save_btn = QPushButton(SettingsDialog)
+        self.save_btn.setObjectName(u"save_btn")
+
+        self.footer_row.addWidget(self.save_btn)
+
+
+        self.root_layout.addLayout(self.footer_row)
+
+        QWidget.setTabOrder(self.debug_enabled_checkbox, self.sharing_dir_edit)
+        QWidget.setTabOrder(self.sharing_dir_edit, self.browse_dir_btn)
+        QWidget.setTabOrder(self.browse_dir_btn, self.user_quota_btn)
+        QWidget.setTabOrder(self.user_quota_btn, self.save_btn)
+        QWidget.setTabOrder(self.save_btn, self.cancel_btn)
 
         self.retranslateUi(SettingsDialog)
+
+        self.save_btn.setDefault(True)
+
 
         QMetaObject.connectSlotsByName(SettingsDialog)
     # setupUi
 
     def retranslateUi(self, SettingsDialog):
         SettingsDialog.setWindowTitle(QCoreApplication.translate("SettingsDialog", u"Settings", None))
-        self.settings_group.setTitle(QCoreApplication.translate("SettingsDialog", u"Settings", None))
-        self.label_1.setText(QCoreApplication.translate("SettingsDialog", u"Debug enabled:", None))
-        self.label_2.setText(QCoreApplication.translate("SettingsDialog", u"Sharing directory:", None))
-        self.sharing_dir_edit.setText("")
-        self.sharing_dir_edit.setPlaceholderText("")
-        self.label_3.setText(QCoreApplication.translate("SettingsDialog", u"User quota config:", None))
-        self.user_quota_btn.setText(QCoreApplication.translate("SettingsDialog", u"open", None))
-        self.save_btn.setText(QCoreApplication.translate("SettingsDialog", u"Save", None))
+        self.title_label.setText(QCoreApplication.translate("SettingsDialog", u"Settings", None))
+        self.title_label.setProperty(u"role", QCoreApplication.translate("SettingsDialog", u"dialog-title", None))
+        self.settings_card.setProperty(u"role", QCoreApplication.translate("SettingsDialog", u"card", None))
+        self.section_heading.setText(QCoreApplication.translate("SettingsDialog", u"GENERAL & STORAGE", None))
+        self.section_heading.setProperty(u"role", QCoreApplication.translate("SettingsDialog", u"section-eyebrow", None))
+        self.label_debug.setText(QCoreApplication.translate("SettingsDialog", u"Diagnostics", None))
+        self.label_debug.setProperty(u"role", QCoreApplication.translate("SettingsDialog", u"hint", None))
+        self.debug_enabled_checkbox.setText(QCoreApplication.translate("SettingsDialog", u"Debug logging", None))
+        self.label_sharing.setText(QCoreApplication.translate("SettingsDialog", u"Sharing directory", None))
+        self.label_sharing.setProperty(u"role", QCoreApplication.translate("SettingsDialog", u"hint", None))
+        self.sharing_dir_edit.setPlaceholderText(QCoreApplication.translate("SettingsDialog", u"e.g. C:\\sharing", None))
+#if QT_CONFIG(tooltip)
+        self.browse_dir_btn.setToolTip(QCoreApplication.translate("SettingsDialog", u"Select sharing directory", None))
+#endif // QT_CONFIG(tooltip)
+        self.browse_dir_btn.setText(QCoreApplication.translate("SettingsDialog", u"Browse...", None))
+        self.browse_dir_btn.setProperty(u"variant", QCoreApplication.translate("SettingsDialog", u"compact", None))
+        self.label_quota.setText(QCoreApplication.translate("SettingsDialog", u"Storage quota", None))
+        self.label_quota.setProperty(u"role", QCoreApplication.translate("SettingsDialog", u"hint", None))
+#if QT_CONFIG(tooltip)
+        self.user_quota_btn.setToolTip(QCoreApplication.translate("SettingsDialog", u"Open user storage quota configuration file", None))
+#endif // QT_CONFIG(tooltip)
+        self.user_quota_btn.setText(QCoreApplication.translate("SettingsDialog", u"Open Quota Config", None))
+        self.user_quota_btn.setProperty(u"variant", QCoreApplication.translate("SettingsDialog", u"secondary", None))
         self.cancel_btn.setText(QCoreApplication.translate("SettingsDialog", u"Cancel", None))
+        self.cancel_btn.setProperty(u"variant", QCoreApplication.translate("SettingsDialog", u"secondary", None))
+        self.save_btn.setText(QCoreApplication.translate("SettingsDialog", u"Save", None))
+        self.save_btn.setProperty(u"variant", QCoreApplication.translate("SettingsDialog", u"primary", None))
     # retranslateUi
 

@@ -19,12 +19,13 @@ def run_check(check: LicenseCheck, policy: probes.SafetyPolicy, reader: Reader =
     clock = time.monotonic()
 
     def result(status: str, licenses=(), error_code: str = "", message: str = "") -> CheckResult:
+        elapsed_ms = max(0, min(3_600_000, int((time.monotonic() - clock) * 1000)))
         return CheckResult(
             check_key=check.key,
             revision=check.revision,
             status=status,
             started_at=started_at,
-            duration_ms=int((time.monotonic() - clock) * 1000),
+            duration_ms=elapsed_ms,
             licenses=tuple(licenses),
             error_code=error_code,
             error_message=message[:200],

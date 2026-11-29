@@ -1,43 +1,30 @@
-import os
-import sys
-import subprocess
-import logging
 import contextlib
+import logging
+import os
+import subprocess
+import sys
 from dataclasses import replace
-from PySide6.QtWidgets import QApplication
-from PySide6.QtCore import Signal, QMetaObject, Qt, QTimer, QObject, Slot
 
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
+
+from src.app.controller.app_update.app_update_thread import UpdateCheckThread, UpdateRunThread
+from src.app.model.config.task_schedule_config import TaskScheduleConfig
+from src.app.model.update_checker import PackageUpdate
+from src.app.view.ui_dispatch import UiDispatcher
 from src.mvc.base_controller import BaseController
 from src.mvc.slot_guard import slot_guard
 from src.mvc.task_schedule import task
 from src.pkgman.installer import PackageInstaller
 from src.pkgman.updater import PackageUpdater, UpdateStage
-from src.app.model.update_checker import PackageUpdate
-from src.app.model.config.task_schedule_config import TaskScheduleConfig
-from src.app.controller.app_update.app_update_thread import UpdateCheckThread, UpdateRunThread
 
-class ExitInvoker(QObject):
-    @Slot()
-    def do_exit(self):
-        app = QApplication.instance()
-        if not app:
-            return
-        for w in app.topLevelWidgets():
-            try:
-                w.close()
-            except Exception:
-                pass
-        app.closeAllWindows()
-        app.quit()
-
-_exit_invoker = ExitInvoker()
-
-class _AppUpdateSignals(QObject):
-    restart_app = Signal(int)
 
 class AppUpdateCtrl(BaseController):
     def __init__(self):
         super().__init__()
+        self._ui: UiDispatcher | None = None
+        self._update_thread: UpdateCheckThread | None = None
+        self._update_run_thread: UpdateRunThread | None = None
 
     def init(self):
         self._app_config = self.model.config_model.app_config
@@ -47,12 +34,11 @@ class AppUpdateCtrl(BaseController):
         self._gateway_model = self.model.gateway_model
         self._message_box = self.view.message_box
         self._app_update_view = self.view.app_update_view
+        self._ui = UiDispatcher(self._app_update_view)
+
         self._app_update_view.ui.update_btn.clicked.connect(self.apply_update)
         self._app_update_view.ui.cancel_btn.clicked.connect(self.cancel_download_install)
         self.view.main_window_view.ui.check_update_action.triggered.connect(self.check_update)
-
-        self._app_update_signals = _AppUpdateSignals()
-        self._app_update_signals.restart_app.connect(self._restart_app)
 
         # Installer / updater
         self._installer = PackageInstaller()
@@ -64,10 +50,6 @@ class AppUpdateCtrl(BaseController):
         self._last_pkg_update: PackageUpdate | None = None
         self._current_update_target_version: str | None = None
 
-        # Threads
-        self._update_thread: UpdateCheckThread | None = None
-        self._update_run_thread: UpdateRunThread | None = None
-
         # Auto-update state
         self._auto_last_seen_version: str | None = None
         self._auto_last_applied_version: str | None = None
@@ -77,31 +59,43 @@ class AppUpdateCtrl(BaseController):
         # Flags
         self._cancel_requested = False
         self._session_finalized = False
+        self._last_run_succeeded = False
 
         # Progress counters
         self._reset_manual_progress_state()
 
+    def teardown(self):
+        for t in (self._update_thread, self._update_run_thread):
+            if t is not None and t.isRunning():
+                with contextlib.suppress(Exception):
+                    if hasattr(t, "cancel"):
+                        t.cancel()
+                    t.requestInterruption()
+                    t.wait(2000)
+        super().teardown()
+
     # -------------- UI / Console Helpers --------------
     def _handle_exception(self, e):
-        self._message_box.error(e, parent=self._app_update_view)
+        self._message_box.error(e, parent=self._app_update_view, block=True)
 
     def _console_emit(self, msg: str, level: str = "info", inline: bool = False, final: bool = False):
         level_map = {
-            "debug": logging.DEBUG, "info": logging.INFO,
-            "warn": logging.WARNING, "warning": logging.WARNING,
-            "error": logging.ERROR, "critical": logging.CRITICAL
+            "debug": logging.DEBUG,
+            "info": logging.INFO,
+            "warn": logging.WARNING,
+            "warning": logging.WARNING,
+            "error": logging.ERROR,
+            "critical": logging.CRITICAL,
         }
         lvl = level_map.get(level.lower(), logging.INFO)
         self._app_update_view.console.log(msg, level=lvl, inline=inline, final=final)
 
     def _fmt_progress_line(self, label: str, pct: int, stage: str | None = None):
-        # Format: | label      |  XX%   | stage=stage
         label_fmt = f"{label:<11}"
         pct_fmt = f"{pct:>3}%"
         if stage:
             return f"| {label_fmt} | {pct_fmt} | stage={stage}"
-        else:
-            return f"| {label_fmt} | {pct_fmt} |"
+        return f"| {label_fmt} | {pct_fmt} |"
 
     # -------------- Summary Rendering --------------
     def _normalize_changelog(self, pkg_update: PackageUpdate):
@@ -125,7 +119,10 @@ class AppUpdateCtrl(BaseController):
         if not rows:
             return "=== Update Available ===\n(no details)"
         label_w = max(len(k) for k, _ in rows)
-        def fmt(k, v): return f"{k:<{label_w}}: {v}"
+
+        def fmt(k, v):
+            return f"{k:<{label_w}}: {v}"
+
         lines = ["=== Update Available ===", *(fmt(k, v) for k, v in rows)]
         widest = max(len(line) for line in lines[1:]) if len(lines) > 1 else len(lines[0])
         lines.append("-" * widest)
@@ -140,22 +137,24 @@ class AppUpdateCtrl(BaseController):
         current_version = self._app_config.APP_VERSION
         pkg = pkg_update.package
         rows = [
-            ("Current",  current_version),
-            ("New",      pkg_update.latest_version or (pkg.version if pkg else "?")),
-            ("Type",     pkg_update.update_type or "-"),
-            ("Size",     pkg_update.size_human or "-"),
+            ("Current", current_version),
+            ("New", pkg_update.latest_version or (pkg.version if pkg else "?")),
+            ("Type", pkg_update.update_type or "-"),
+            ("Size", pkg_update.size_human or "-"),
             ("Released", pkg_update.released_at or "-"),
         ]
         lines, trunc = self._normalize_changelog(pkg_update)
         summary = self._build_update_summary(rows, lines, trunc)
         self._console_emit(summary, "info")
-        self._console_emit("Call update action to proceed with installation.", "info")
+        self._console_emit("Click Update to download and install this release.", "info")
 
-    # -------------- Progress Callbacks --------------
+    # -------------- Progress Callbacks (always run on GUI thread) --------------
     def _download_progress(self, p: int):
         if self._cancel_requested or p < 0 or p > 100 or p == self._last_dp:
             return
         self._last_dp = p
+        if hasattr(self._app_update_view, "set_progress"):
+            self._app_update_view.set_progress(p, f"Downloading update ({p}%)...")
         line = self._fmt_progress_line("downloading", p)
         self._console_emit(line, "info", inline=(p < 100))
 
@@ -163,10 +162,14 @@ class AppUpdateCtrl(BaseController):
         if self._cancel_requested or p < 0 or p > 100 or p <= self._last_ip:
             return
         self._last_ip = p
+        if hasattr(self._app_update_view, "set_progress"):
+            self._app_update_view.set_progress(p, f"Extracting package ({p}%)...")
         line = self._fmt_progress_line("installing", p)
         self._console_emit(line, "info", inline=(p < 100))
 
     def _update_progress(self, p: int, stage: str):
+        if not stage:
+            return
         if not hasattr(self, "_last_stage_pct"):
             self._last_stage_pct = {}
         last_pct = self._last_stage_pct.get(stage)
@@ -174,7 +177,10 @@ class AppUpdateCtrl(BaseController):
             return
         self._last_stage_pct[stage] = p
 
-        self._app_update_view.set_stage(UpdateStage(stage))
+        with contextlib.suppress(ValueError):
+            self._app_update_view.set_stage(UpdateStage(stage))
+        if hasattr(self._app_update_view, "set_progress"):
+            self._app_update_view.set_progress(p, f"Stage: {stage} ({p}%)")
         line = self._fmt_progress_line("update", p, stage=stage)
         self._console_emit(line, "info")
 
@@ -194,39 +200,79 @@ class AppUpdateCtrl(BaseController):
     def _on_update_thread_done(self, pkg_update: PackageUpdate):
         self._update_thread = None
         if not pkg_update or not pkg_update.has_update:
-            self._console_emit(f"No update available. Current version: {self._app_config.APP_VERSION}", "info")
+            self._console_emit(f"You are up to date (version {self._app_config.APP_VERSION}).", "info")
             self._app_update_view.set_stage(None)
+            if hasattr(self._app_update_view, "set_progress"):
+                self._app_update_view.set_progress(100, "Up to date")
             return
         self._pending_update_pkg = pkg_update.package
         self._pending_update_token = pkg_update.download_token
         self._last_pkg_update = pkg_update
         self._render_update_summary(pkg_update)
         self._app_update_view.set_stage(UpdateStage.READY)
+        if hasattr(self._app_update_view, "set_progress"):
+            self._app_update_view.set_progress(0, f"Version {pkg_update.latest_version} ready to install")
 
     def _on_update_thread_exception(self, e: Exception):
         self._console_emit(f"Update check failed: {e}", "error")
         self._update_thread = None
         self._app_update_view.set_stage(None)
+        if hasattr(self._app_update_view, "set_progress"):
+            self._app_update_view.set_progress(0, "Update check failed")
+
+    def _do_exit(self):
+        app = QApplication.instance()
+        if not app:
+            return
+        self._app_update_view.set_stage(None)
+        app.quit()
 
     def _restart_app(self, delay: int = 3):
+        """Spawn a detached restart helper without shell interpolation, then exit cleanly."""
         try:
             exe_path = sys.executable
-            args = sys.argv[1:]
-
-            if "--skip-instance-check" not in args:
-                args.append("--skip-instance-check")
-            quoted_exe = f'"{exe_path}"'
-            quoted_args = " ".join(f'"{a}"' for a in args)
-
-            cmd = (
-                f'timeout /t {delay} >nul && '
-                f'cd /d "{os.path.dirname(exe_path)}" && '
-                f'start "" {quoted_exe} {quoted_args} >nul 2>&1'
+            delay_s = max(1, int(delay))
+            # Forward user args without accumulating duplicate --skip-instance-check flags
+            forwarded = [a for a in sys.argv[1:] if a != "--skip-instance-check"]
+            launch_args = [*forwarded, "--skip-instance-check"]
+            cwd = os.path.dirname(exe_path) or "."
+            creationflags = (
+                getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                | getattr(subprocess, "DETACHED_PROCESS", 0)
+                if os.name == "nt"
+                else 0
             )
-            subprocess.Popen(cmd, shell=True, close_fds=True)
-            self.bus_emit("systray:destroy")
-            QMetaObject.invokeMethod(_exit_invoker, "do_exit", Qt.QueuedConnection)
+            if getattr(sys, "frozen", False) and os.name == "nt":
+                # Use PowerShell with single-quoted literals (double any embedded single quote) — no cmd.exe shell.
+                def _ps_quote(val: str) -> str:
+                    return "'" + val.replace("'", "''") + "'"
 
+                args_expr = ", ".join(_ps_quote(a) for a in launch_args)
+                ps_cmd = (
+                    f"Start-Sleep -Seconds {delay_s}; "
+                    f"Start-Process -FilePath {_ps_quote(exe_path)} "
+                    f"-WorkingDirectory {_ps_quote(cwd)} "
+                    f"-ArgumentList @({args_expr})"
+                )
+                subprocess.Popen(
+                    ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd],
+                    close_fds=True,
+                    creationflags=creationflags,
+                )
+            else:
+                helper_code = (
+                    "import subprocess, sys, time; "
+                    "delay = int(sys.argv[1]); cwd = sys.argv[2]; cmd = sys.argv[3:]; "
+                    "time.sleep(delay); "
+                    "subprocess.Popen(cmd, cwd=cwd, close_fds=True)"
+                )
+                subprocess.Popen(
+                    [exe_path, "-c", helper_code, str(delay_s), cwd, exe_path, *launch_args],
+                    close_fds=True,
+                    creationflags=creationflags,
+                )
+            self.bus_emit("systray:destroy")
+            self._ui.invoke(self._do_exit)
         except Exception as e:
             self._logger.exception("Failed to restart app", exc_info=e)
 
@@ -234,16 +280,20 @@ class AppUpdateCtrl(BaseController):
     @slot_guard(on_exception=_handle_exception)
     def check_update(self):
         self._app_update_view.show()
+        self._app_update_view.raise_()
+        self._app_update_view.activateWindow()
         if self._update_thread and self._update_thread.isRunning():
             self._console_emit("Update check already running...", "warn")
             return
         self._app_update_view.console.clear()
         self._app_update_view.set_stage(None)
+        if hasattr(self._app_update_view, "set_busy"):
+            self._app_update_view.set_busy("Checking for updates...")
         self._console_emit("Checking for updates...", "info")
         t = UpdateCheckThread(self._gateway_model, self._app_config.APP_VERSION, self._logger)
         self._update_thread = t
-        t.done.connect(self._on_update_thread_done)
-        t.exception.connect(self._on_update_thread_exception)
+        t.done.connect(lambda pkg: self._ui.invoke(lambda p=pkg: self._on_update_thread_done(p)))
+        t.exception.connect(lambda err: self._ui.invoke(lambda e=err: self._on_update_thread_exception(e)))
         t.start()
 
     # -------------- Public: Manual Apply --------------
@@ -269,8 +319,11 @@ class AppUpdateCtrl(BaseController):
         self._reset_manual_progress_state()
 
         pkg = self._pending_update_pkg
-        if (self._pending_update_token and hasattr(pkg, "download_token") and
-                getattr(pkg, "download_token", None) != self._pending_update_token):
+        if (
+            self._pending_update_token
+            and hasattr(pkg, "download_token")
+            and getattr(pkg, "download_token", None) != self._pending_update_token
+        ):
             with contextlib.suppress(TypeError):
                 pkg = replace(pkg, download_token=self._pending_update_token)
                 self._pending_update_pkg = pkg
@@ -279,6 +332,7 @@ class AppUpdateCtrl(BaseController):
         self._current_update_target_version = target_version
         self._cancel_requested = False
         self._session_finalized = False
+        self._last_run_succeeded = False
 
         try:
             self._logging_model.begin_update_session(target_version)
@@ -286,7 +340,6 @@ class AppUpdateCtrl(BaseController):
         except Exception as e:
             self._console_emit(f"Failed to prepare update log: {e}", "warning")
 
-        self._updater.set_logger(self._logging_model.update_logger)
         self._console_emit("Starting update in background...", "info")
         self._logger.info(f"Starting manual update for version {target_version}")
         t = UpdateRunThread(
@@ -295,22 +348,27 @@ class AppUpdateCtrl(BaseController):
             app_name=self._app_config.APP_NAME,
             app_dir=self._app_config.ROOT_DIR,
             download_token=self._pending_update_token,
-            logger=self._logger
+            logger=self._logger,
         )
         self._update_run_thread = t
-        t.download_progress.connect(self._download_progress)
-        t.install_progress.connect(self._install_progress)
-        t.update_progress.connect(self._update_progress)
-        t.finished.connect(self._on_update_run_thread_finished)
+        t.download_progress.connect(lambda p: self._ui.invoke(lambda v=p: self._download_progress(v)))
+        t.install_progress.connect(lambda p: self._ui.invoke(lambda v=p: self._install_progress(v)))
+        t.update_progress.connect(lambda p, st: self._ui.invoke(lambda v=p, s=st: self._update_progress(v, s)))
+        t.finished.connect(lambda: self._ui.invoke(self._on_update_run_thread_finished))
 
         def ok():
             if not self._session_finalized:
                 self._logging_model.finalize_update_session(target_version, success=True)
                 self._session_finalized = True
+            self._last_run_succeeded = True
+            self._pending_update_pkg = None
+            self._pending_update_token = None
             self._console_emit("Update completed successfully.", "info")
             self._logger.info(f"Update completed successfully for version {target_version}")
             self._app_update_view.set_stage(None)
-            self._console_emit("The application will restart to apply the update", "info")
+            if hasattr(self._app_update_view, "set_progress"):
+                self._app_update_view.set_progress(100, "Update complete — restarting...")
+            self._console_emit("The application will restart in 3 seconds to apply the update.", "info")
             QTimer.singleShot(3000, self._restart_app)
             self._update_run_thread = None
 
@@ -318,6 +376,7 @@ class AppUpdateCtrl(BaseController):
             if not self._session_finalized:
                 self._logging_model.finalize_update_session(target_version, success=False)
                 self._session_finalized = True
+            self._last_run_succeeded = False
             if self._cancel_requested:
                 self._console_emit("Update cancelled.", "warning")
                 self._logger.info("Update cancelled by user.")
@@ -326,30 +385,33 @@ class AppUpdateCtrl(BaseController):
                 self._logger.error(f"Update failed: {err}")
             self._update_run_thread = None
             self._app_update_view.set_stage(UpdateStage.ERROR if self._pending_update_pkg else None)
+            if hasattr(self._app_update_view, "set_progress"):
+                self._app_update_view.set_progress(0, "Update cancelled" if self._cancel_requested else "Update failed")
 
-        t.success.connect(ok)
-        t.failed.connect(fail)
-        t.exception.connect(lambda e: fail(str(e)))
+        t.success.connect(lambda: self._ui.invoke(ok))
+        t.failed.connect(lambda err: self._ui.invoke(lambda m=err: fail(m)))
+        t.exception.connect(lambda err: self._ui.invoke(lambda m=str(err): fail(m)))
         self._app_update_view.set_stage(UpdateStage.PREPARE)
         t.start()
 
-    # -------------- Public: Manual Cancel --------------
+    # -------------- Public: Manual Cancel / Close --------------
     @slot_guard(on_exception=_handle_exception)
     def cancel_download_install(self):
         t = self._update_run_thread
         if not t or not t.isRunning():
-            self._console_emit("No active update to cancel.", "info")
+            # When idle, ready, or after an error, the button acts as Close.
+            self._app_update_view.close()
             return
         downloading = self._last_dp < 100
         installing = self._last_ip < 100
         if not (downloading or installing):
-            self._console_emit("Cannot cancel: update is applying changes.", "warn")
+            self._console_emit("Cannot cancel while applying changes.", "warn")
             return
         if self._cancel_requested:
             self._console_emit("Cancellation already requested...", "info")
             return
         self._cancel_requested = True
-        self._console_emit("Cancelling update (download/install phase)...", "warn")
+        self._console_emit("Cancelling update...", "warn")
         if hasattr(t, "cancel"):
             with contextlib.suppress(Exception):
                 t.cancel()
@@ -368,8 +430,9 @@ class AppUpdateCtrl(BaseController):
             return
         if self._auto_busy or self._auto_applying:
             return
-        if (self._update_thread and self._update_thread.isRunning()) or \
-           (self._update_run_thread and self._update_run_thread.isRunning()):
+        if (self._update_thread and self._update_thread.isRunning()) or (
+            self._update_run_thread and self._update_run_thread.isRunning()
+        ):
             return
 
         self._auto_busy = True
@@ -407,7 +470,7 @@ class AppUpdateCtrl(BaseController):
             self._pending_update_pkg = pkg
             self._pending_update_token = token
             self._last_pkg_update = pkg_update
-            self._app_update_view.set_stage(UpdateStage.READY)
+            self._ui.invoke(lambda: self._app_update_view.set_stage(UpdateStage.READY))
 
             self._logger.info(f"Auto-update: applying {current_version} -> {new_version} ...")
             self._auto_applying = True
@@ -439,21 +502,22 @@ class AppUpdateCtrl(BaseController):
             if success:
                 self._auto_last_applied_version = new_version
                 self._logger.info(f"Auto-update: successfully updated to {new_version}")
-                self._app_update_view.update_version_label(new_version)
-                self._app_update_view.set_stage(None)
                 self._pending_update_pkg = None
                 self._pending_update_token = None
-                self._app_update_signals.restart_app.emit(3)
+                self._ui.invoke(lambda v=new_version: self._on_auto_update_success(v))
         finally:
             self._auto_applying = False
             self._auto_busy = False
 
+    def _on_auto_update_success(self, new_version: str) -> None:
+        self._app_update_view.update_version_label(new_version)
+        self._app_update_view.set_stage(None)
+        self._restart_app(3)
+
     # -------------- Run Thread Finish Handler --------------
     def _on_update_run_thread_finished(self):
-        # If success/fail handlers already cleared state, nothing to do
         if self._update_run_thread and self._update_run_thread.isRunning():
-            return  # Should not happen, safety
-        # Handle cancellation finalize
+            return
         if self._cancel_requested and not self._session_finalized:
             if self._current_update_target_version:
                 with contextlib.suppress(Exception):
@@ -463,7 +527,6 @@ class AppUpdateCtrl(BaseController):
             self._session_finalized = True
             self._console_emit("Update cancelled before apply.", "warning")
             self._reset_manual_progress_state()
-        # Fallback: unexpected silent termination (no success/fail)
         if (not self._cancel_requested) and (not self._session_finalized) and self._current_update_target_version:
             with contextlib.suppress(Exception):
                 self._logging_model.finalize_update_session(
@@ -473,8 +536,7 @@ class AppUpdateCtrl(BaseController):
             self._console_emit("Update ended unexpectedly.", "error")
         self._update_run_thread = None
         self._cancel_requested = False
-        # Re-enable button if still a pending package and update not successful
-        if self._pending_update_pkg and not (self._session_finalized and not self._cancel_requested):
+        if self._pending_update_pkg and not self._last_run_succeeded:
             self._app_update_view.set_stage(UpdateStage.ERROR)
         else:
             self._app_update_view.set_stage(None)
