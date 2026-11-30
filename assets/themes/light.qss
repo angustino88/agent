@@ -422,11 +422,11 @@ QPushButton[variant="tile"] {
     background-color: @bg-window;
     border: 1px solid @border;
     border-radius: 10px;
-    padding: 10px 14px;
+    padding: 10px 10px;
     min-height: 46px;
     text-align: left;
     font-family: @font-family;
-    font-size: @fs-md;
+    font-size: @fs-base;
     font-weight: bold;
     color: @text;
 }
