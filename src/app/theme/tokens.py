@@ -44,7 +44,7 @@ DIVIDER         = "#ECEEF2"
 
 # Text (WCAG AA+ on white & surface)
 TEXT            = "#111827"   # crisp carbon ink
-TEXT_MUTED      = "#4B5563"   # crisp neutral secondary gray
+TEXT_MUTED      = "#6B7280"   # calm neutral secondary gray
 TEXT_DISABLED   = "#9CA3AF"   # disabled controls
 TEXT_INVERSE    = "#FFFFFF"
 
@@ -67,8 +67,8 @@ DARK_BG         = "#111216"   # clean neutral obsidian canvas (no purple wash)
 DARK_CARD       = "#181A20"   # lifted matte charcoal container
 DARK_INPUT      = "#121318"   # recessed crisp dark field
 DARK_BORDER     = "#2A2D37"   # neutral hairline border
-DARK_TEXT       = "#FFFFFF"   # crisp pure-white text for bold dark-mode readability
-DARK_MUTED      = "#CBD5E1"   # high-contrast slate secondary copy
+DARK_TEXT       = "#F9FAFB"   # crisp near-white text
+DARK_MUTED      = "#9CA3AF"   # calm slate secondary copy
 DARK_ACCENT     = "#7A2CC0"   # Vivid Nightfall primary CTA
 DARK_ACCENT_HVR = "#8F3ED8"   # primary CTA hover
 DARK_ACCENT_TXT = "#FFFFFF"
@@ -80,11 +80,11 @@ FONT_FAMILY     = '"Segoe UI", "Inter", "Arial", sans-serif'
 FONT_MONO       = '"Cascadia Mono", "Consolas", "DejaVu Sans Mono", "Liberation Mono", "Courier New", monospace'
 
 FS_XS   = "9pt"
-FS_SM   = "10pt"
+FS_SM   = "9pt"
 FS_BASE = "10pt"
 FS_MD   = "11pt"
-FS_LG   = "15pt"
-FS_XL   = "26pt"
+FS_LG   = "14pt"
+FS_XL   = "25pt"
 
 # ---------------------------------------------------------------------------
 # Spacing tokens (4-px grid)

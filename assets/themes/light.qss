@@ -77,7 +77,7 @@ QWidget[role="header"] {
 /* Fallback styling if any QGroupBox remains */
 QGroupBox {
     font-family: @font-family;
-    font-weight: bold;
+    font-weight: normal;
     font-size: @fs-sm;
     border: 1px solid @border;
     border-radius: 10px;
@@ -111,6 +111,7 @@ QComboBox {
     placeholder-text-color: @text-disabled;
     font-family: @font-family;
     font-size: @fs-base;
+    font-weight: normal;
     selection-background-color: @accent-soft;
     selection-color: @text-inverse;
 }
@@ -314,7 +315,7 @@ QPushButton {
     background-color: @bg-window;
     font-family: @font-family;
     font-size: @fs-base;
-    font-weight: bold;
+    font-weight: normal;
 }
 QPushButton:hover {
     border-color: @border-strong;
@@ -399,7 +400,7 @@ QPushButton[variant="danger-outline"] {
     background-color: @bg-window;
     border: 1px solid #FECACA;
     color: @danger;
-    font-weight: bold;
+    font-weight: normal;
     min-width: 96px;
 }
 QPushButton[variant="danger-outline"]:hover {
@@ -422,12 +423,12 @@ QPushButton[variant="tile"] {
     background-color: @bg-window;
     border: 1px solid @border;
     border-radius: 10px;
-    padding: 10px 10px;
+    padding: 10px 12px;
     min-height: 46px;
     text-align: left;
     font-family: @font-family;
     font-size: @fs-base;
-    font-weight: bold;
+    font-weight: normal;
     color: @text;
 }
 QPushButton[variant="tile"]:hover {
@@ -449,7 +450,7 @@ QPushButton[variant="compact"] {
     min-width: 28px;
     padding: 4px 10px;
     font-size: @fs-xs;
-    font-weight: bold;
+    font-weight: normal;
 }
 
 QPushButton[variant="link"] {
@@ -460,7 +461,7 @@ QPushButton[variant="link"] {
     padding: 2px 4px;
     font-family: @font-family;
     font-size: @fs-base;
-    font-weight: bold;
+    font-weight: normal;
 }
 QPushButton[variant="link"]:hover {
     color: @accent-hover;
@@ -570,13 +571,13 @@ QTableWidget::item:selected {
 }
 QHeaderView::section {
     background-color: @bg-panel;
-    color: @text;
+    color: @text-muted;
     padding: 7px 8px;
     border: none;
     border-right: 1px solid @divider;
     border-bottom: 1px solid @border;
     font-family: @font-family;
-    font-weight: bold;
+    font-weight: normal;
     font-size: @fs-xs;
 }
 QTableCornerButton::section {
@@ -691,28 +692,31 @@ QProgressBar::chunk {
    ------------------------------------------------------------------------- */
 QToolTip {
     background-color: #181A20;
-    color: #FFFFFF;
+    color: #F3F4F6;
     border: 1px solid #2A2D37;
-    padding: 6px 10px;
+    padding: 5px 9px;
     border-radius: 6px;
     font-family: @font-family;
     font-size: @fs-xs;
-    font-weight: bold;
+    font-weight: normal;
 }
 
 /* -------------------------------------------------------------------------
    Semantic Typography Roles
+   Bold is reserved for primary headings only; captions, eyebrows, badges,
+   monospace values, hints, and footer text stay light and scannable.
    ------------------------------------------------------------------------- */
 QLabel[role="hint"] {
     color: @text-muted;
     font-family: @font-family;
     font-size: @fs-sm;
+    font-weight: normal;
 }
 QLabel[role="caption"] {
     color: @text-muted;
     font-family: @font-family;
     font-size: @fs-xs;
-    font-weight: bold;
+    font-weight: normal;
     letter-spacing: 1px;
 }
 QLabel[role="card-heading"] {
@@ -725,7 +729,7 @@ QLabel[role="section-eyebrow"] {
     color: @text-muted;
     font-family: @font-family;
     font-size: @fs-xs;
-    font-weight: bold;
+    font-weight: normal;
     letter-spacing: 1px;
 }
 QLabel[role="section-title"] {
@@ -743,14 +747,14 @@ QLabel[role="dialog-title"] {
 QLabel[role="value"] {
     color: @text;
     font-family: @font-mono;
-    font-size: @fs-base;
-    font-weight: bold;
+    font-size: @fs-sm;
+    font-weight: normal;
 }
 QLabel[role="error-text"] {
     color: @status-error;
     font-family: @font-family;
     font-size: @fs-sm;
-    font-weight: bold;
+    font-weight: normal;
 }
 QLabel[role="countdown-sep"] {
     color: @text-muted;
@@ -762,14 +766,14 @@ QLabel[role="badge-text"] {
     color: @text;
     font-family: @font-family;
     font-size: @fs-xs;
-    font-weight: bold;
+    font-weight: normal;
     background: transparent;
 }
 QLabel[role="footer-text"] {
     color: @text-muted;
     font-family: @font-family;
     font-size: @fs-xs;
-    font-weight: bold;
+    font-weight: normal;
     background: transparent;
 }
 
@@ -799,7 +803,7 @@ QLabel[role="status-pill"] {
     max-height: 26px;
     font-family: @font-family;
     font-size: @fs-xs;
-    font-weight: bold;
+    font-weight: normal;
     color: @text-muted;
     background-color: @bg-window;
     border: 1px solid @border;

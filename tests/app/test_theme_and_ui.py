@@ -123,10 +123,14 @@ def test_theme_uses_windows_safe_bold_typography_and_sets_app_font(qapp):
     dark_qss = Theme.load_qss("login_dark", asset_dir=assets_dir)
 
     # Numeric 500/600 weights collapse to Regular on Windows Segoe UI in Qt QSS;
-    # bold hierarchy must use explicit `font-weight: bold`.
+    # use explicit `normal` vs `bold` for predictable hierarchy.
     assert not re.search(r"font-weight:\s*(500|600)\b", light_qss)
     assert not re.search(r"font-weight:\s*(500|600)\b", dark_qss)
-    assert "font-weight: bold;" in dark_qss
+    # Login page keeps bold title, input, and buttons
+    assert "QDialog#LoginDialog QPushButton" in dark_qss
+    assert 'QLabel[role="login-title"]' in dark_qss
+    # Light theme reserves bold for headings & primary actions, keeping secondary UI normal
+    assert "font-weight: normal;" in light_qss
     assert "font-weight: bold;" in light_qss
 
 
