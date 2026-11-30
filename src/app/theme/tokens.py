@@ -31,21 +31,21 @@ DIVIDER_CHROME  = "#E5E7EB"
 TEXT_CHROME     = "#111827"
 TEXT_CHROME_DIM = "#4B5563"
 
-# Content surfaces — clean neutral zinc/slate (zero color cast)
+# Content surfaces — crisp modern slate-tinted neutral canvas & elevated pure white cards
 BG_WINDOW       = "#FFFFFF"
-BG_SURFACE      = "#F6F7F9"
-BG_ELEVATED     = "#F1F3F6"
-BG_PANEL        = "#F8F9FB"
+BG_SURFACE      = "#F4F6F9"
+BG_ELEVATED     = "#EEF1F6"
+BG_PANEL        = "#F8FAFC"
 
 # Borders / dividers
-BORDER          = "#E2E5EC"
-BORDER_STRONG   = "#CBD2DD"
-DIVIDER         = "#ECEEF2"
+BORDER          = "#E2E8F0"
+BORDER_STRONG   = "#CBD5E1"
+DIVIDER         = "#EEF1F6"
 
 # Text (WCAG AA+ on white & surface)
-TEXT            = "#111827"   # crisp carbon ink
-TEXT_MUTED      = "#6B7280"   # calm neutral secondary gray
-TEXT_DISABLED   = "#9CA3AF"   # disabled controls
+TEXT            = "#0F172A"   # crisp deep slate ink
+TEXT_MUTED      = "#64748B"   # refined neutral slate secondary
+TEXT_DISABLED   = "#94A3B8"   # disabled controls
 TEXT_INVERSE    = "#FFFFFF"
 
 # Status indicators (semantic dots & text)

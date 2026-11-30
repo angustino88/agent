@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'DeviceScanGui.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.11.0
+## Created by: Qt User Interface Compiler version 6.12.0
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -228,7 +228,7 @@ class Ui_DeviceScanDialog(object):
         self.summary_pill.setText(QCoreApplication.translate("DeviceScanDialog", u"0 / 0 connected", None))
         self.summary_pill.setProperty(u"role", QCoreApplication.translate("DeviceScanDialog", u"badge-text", None))
         self.expected_card.setProperty(u"role", QCoreApplication.translate("DeviceScanDialog", u"card", None))
-        self.expected_heading.setText(QCoreApplication.translate("DeviceScanDialog", u"EXPECTED DEVICES", None))
+        self.expected_heading.setText(QCoreApplication.translate("DeviceScanDialog", u"Expected Devices", None))
         self.expected_heading.setProperty(u"role", QCoreApplication.translate("DeviceScanDialog", u"section-eyebrow", None))
         ___qtablewidgetitem = self.device_table.horizontalHeaderItem(0)
         ___qtablewidgetitem.setText(QCoreApplication.translate("DeviceScanDialog", u"Device Name", None))
@@ -243,7 +243,7 @@ class Ui_DeviceScanDialog(object):
         self.push_btn.setText(QCoreApplication.translate("DeviceScanDialog", u"Push Discovery", None))
         self.push_btn.setProperty(u"variant", QCoreApplication.translate("DeviceScanDialog", u"primary", None))
         self.live_card.setProperty(u"role", QCoreApplication.translate("DeviceScanDialog", u"card", None))
-        self.live_heading.setText(QCoreApplication.translate("DeviceScanDialog", u"LIVE USB EVENT LOG", None))
+        self.live_heading.setText(QCoreApplication.translate("DeviceScanDialog", u"Live USB Event Log", None))
         self.live_heading.setProperty(u"role", QCoreApplication.translate("DeviceScanDialog", u"section-eyebrow", None))
         self.console_output.setPlaceholderText(QCoreApplication.translate("DeviceScanDialog", u"Start live scan to capture USB plug/unplug events...", None))
         self.console_output.setProperty(u"role", QCoreApplication.translate("DeviceScanDialog", u"console", None))

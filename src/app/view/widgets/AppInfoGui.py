@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'AppInfoGui.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.11.0
+## Created by: Qt User Interface Compiler version 6.12.0
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -24,8 +24,8 @@ class Ui_AppInfoDialog(object):
     def setupUi(self, AppInfoDialog):
         if not AppInfoDialog.objectName():
             AppInfoDialog.setObjectName(u"AppInfoDialog")
-        AppInfoDialog.resize(480, 370)
-        AppInfoDialog.setMinimumSize(QSize(450, 340))
+        AppInfoDialog.resize(490, 390)
+        AppInfoDialog.setMinimumSize(QSize(460, 360))
         icon = QIcon()
         icon.addFile(u":/icons/mango.svg", QSize(), QIcon.Mode.Normal, QIcon.State.Off)
         AppInfoDialog.setWindowIcon(icon)
@@ -81,7 +81,7 @@ class Ui_AppInfoDialog(object):
         self.details_card_layout = QVBoxLayout(self.details_card)
         self.details_card_layout.setSpacing(12)
         self.details_card_layout.setObjectName(u"details_card_layout")
-        self.details_card_layout.setContentsMargins(16, 14, 16, 14)
+        self.details_card_layout.setContentsMargins(18, 14, 18, 16)
         self.app_title_label = QLabel(self.details_card)
         self.app_title_label.setObjectName(u"app_title_label")
 
@@ -91,10 +91,13 @@ class Ui_AppInfoDialog(object):
         self.details_form.setObjectName(u"details_form")
         self.details_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
         self.details_form.setFormAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignTop)
-        self.details_form.setHorizontalSpacing(24)
-        self.details_form.setVerticalSpacing(8)
+        self.details_form.setHorizontalSpacing(18)
+        self.details_form.setVerticalSpacing(10)
+        self.details_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.label_build_mode = QLabel(self.details_card)
         self.label_build_mode.setObjectName(u"label_build_mode")
+        self.label_build_mode.setMinimumSize(QSize(96, 0))
+        self.label_build_mode.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.details_form.setWidget(0, QFormLayout.ItemRole.LabelRole, self.label_build_mode)
 
@@ -106,6 +109,8 @@ class Ui_AppInfoDialog(object):
 
         self.label_build_date = QLabel(self.details_card)
         self.label_build_date.setObjectName(u"label_build_date")
+        self.label_build_date.setMinimumSize(QSize(96, 0))
+        self.label_build_date.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.details_form.setWidget(1, QFormLayout.ItemRole.LabelRole, self.label_build_date)
 
@@ -117,6 +122,8 @@ class Ui_AppInfoDialog(object):
 
         self.label_git_branch = QLabel(self.details_card)
         self.label_git_branch.setObjectName(u"label_git_branch")
+        self.label_git_branch.setMinimumSize(QSize(96, 0))
+        self.label_git_branch.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.details_form.setWidget(2, QFormLayout.ItemRole.LabelRole, self.label_git_branch)
 
@@ -128,6 +135,8 @@ class Ui_AppInfoDialog(object):
 
         self.label_git_commit = QLabel(self.details_card)
         self.label_git_commit.setObjectName(u"label_git_commit")
+        self.label_git_commit.setMinimumSize(QSize(96, 0))
+        self.label_git_commit.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.details_form.setWidget(3, QFormLayout.ItemRole.LabelRole, self.label_git_commit)
 
@@ -139,6 +148,8 @@ class Ui_AppInfoDialog(object):
 
         self.label_agent_uid = QLabel(self.details_card)
         self.label_agent_uid.setObjectName(u"label_agent_uid")
+        self.label_agent_uid.setMinimumSize(QSize(96, 0))
+        self.label_agent_uid.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.details_form.setWidget(4, QFormLayout.ItemRole.LabelRole, self.label_agent_uid)
 
@@ -203,7 +214,7 @@ class Ui_AppInfoDialog(object):
         self.version_label.setText(QCoreApplication.translate("AppInfoDialog", u"Version", None))
         self.version_label.setProperty(u"role", QCoreApplication.translate("AppInfoDialog", u"hint", None))
         self.details_card.setProperty(u"role", QCoreApplication.translate("AppInfoDialog", u"card", None))
-        self.app_title_label.setText(QCoreApplication.translate("AppInfoDialog", u"BUILD DETAILS", None))
+        self.app_title_label.setText(QCoreApplication.translate("AppInfoDialog", u"Build Details", None))
         self.app_title_label.setProperty(u"role", QCoreApplication.translate("AppInfoDialog", u"section-eyebrow", None))
         self.label_build_mode.setText(QCoreApplication.translate("AppInfoDialog", u"Build Mode", None))
         self.label_build_mode.setProperty(u"role", QCoreApplication.translate("AppInfoDialog", u"hint", None))

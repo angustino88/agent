@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<?xml version='1.0' encoding='UTF-8'?>
 <ui version="4.0">
  <class>SettingsDialog</class>
  <widget class="QDialog" name="SettingsDialog">
@@ -6,14 +6,14 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>480</width>
-    <height>280</height>
+    <width>500</width>
+    <height>315</height>
    </rect>
   </property>
   <property name="minimumSize">
    <size>
-    <width>440</width>
-    <height>255</height>
+    <width>460</width>
+    <height>290</height>
    </size>
   </property>
   <property name="windowTitle">
@@ -59,21 +59,21 @@
        <number>12</number>
       </property>
       <property name="leftMargin">
-       <number>16</number>
+       <number>18</number>
       </property>
       <property name="topMargin">
        <number>14</number>
       </property>
       <property name="rightMargin">
-       <number>16</number>
+       <number>18</number>
       </property>
       <property name="bottomMargin">
-       <number>14</number>
+       <number>16</number>
       </property>
       <item>
        <widget class="QLabel" name="section_heading">
         <property name="text">
-         <string>GENERAL &amp; STORAGE</string>
+         <string>General &amp; Storage</string>
         </property>
         <property name="role" stdset="0">
          <string>section-eyebrow</string>
@@ -83,13 +83,13 @@
       <item>
        <layout class="QFormLayout" name="settings_form">
         <property name="labelAlignment">
-         <set>Qt::AlignmentFlag::AlignRight|Qt::AlignmentFlag::AlignTrailing|Qt::AlignmentFlag::AlignVCenter</set>
+         <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
         </property>
         <property name="horizontalSpacing">
-         <number>12</number>
+         <number>14</number>
         </property>
         <property name="verticalSpacing">
-         <number>10</number>
+         <number>12</number>
         </property>
         <item row="0" column="0">
          <widget class="QLabel" name="label_debug">
@@ -97,7 +97,16 @@
            <string>Diagnostics</string>
           </property>
           <property name="role" stdset="0">
-           <string>hint</string>
+           <string>field-label</string>
+          </property>
+          <property name="minimumSize">
+           <size>
+            <width>128</width>
+            <height>0</height>
+           </size>
+          </property>
+          <property name="alignment">
+           <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
           </property>
          </widget>
         </item>
@@ -114,7 +123,16 @@
            <string>Sharing directory</string>
           </property>
           <property name="role" stdset="0">
-           <string>hint</string>
+           <string>field-label</string>
+          </property>
+          <property name="minimumSize">
+           <size>
+            <width>128</width>
+            <height>0</height>
+           </size>
+          </property>
+          <property name="alignment">
+           <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
           </property>
          </widget>
         </item>
@@ -154,7 +172,16 @@
            <string>Storage quota</string>
           </property>
           <property name="role" stdset="0">
-           <string>hint</string>
+           <string>field-label</string>
+          </property>
+          <property name="minimumSize">
+           <size>
+            <width>128</width>
+            <height>0</height>
+           </size>
+          </property>
+          <property name="alignment">
+           <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
           </property>
          </widget>
         </item>
@@ -191,6 +218,9 @@
           </item>
          </layout>
         </item>
+        <property name="fieldGrowthPolicy">
+         <enum>QFormLayout::FieldGrowthPolicy::AllNonFixedFieldsGrow</enum>
+        </property>
        </layout>
       </item>
      </layout>
@@ -253,7 +283,7 @@
   <tabstop>cancel_btn</tabstop>
  </tabstops>
  <resources>
-  <include location="../../../../qt_embedded/resources.qrc"/>
+  <include location="../../../../qt_embedded/resources.qrc" />
  </resources>
- <connections/>
+ <connections />
 </ui>

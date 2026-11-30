@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<?xml version='1.0' encoding='UTF-8'?>
 <ui version="4.0">
  <class>ServerConfigDialog</class>
  <widget class="QDialog" name="ServerConfigDialog">
@@ -6,14 +6,14 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>560</width>
-    <height>560</height>
+    <width>640</width>
+    <height>620</height>
    </rect>
   </property>
   <property name="minimumSize">
    <size>
-    <width>520</width>
-    <height>530</height>
+    <width>590</width>
+    <height>590</height>
    </size>
   </property>
   <property name="windowTitle">
@@ -94,7 +94,7 @@
         <item>
          <widget class="QLabel" name="enrollment_dot">
           <property name="text">
-           <string/>
+           <string />
           </property>
           <property name="role" stdset="0">
            <string>status-dot</string>
@@ -126,24 +126,24 @@
      </property>
      <layout class="QVBoxLayout" name="backend_card_layout">
       <property name="spacing">
-       <number>10</number>
+       <number>12</number>
       </property>
       <property name="leftMargin">
-       <number>16</number>
+       <number>18</number>
       </property>
       <property name="topMargin">
        <number>14</number>
       </property>
       <property name="rightMargin">
-       <number>16</number>
+       <number>18</number>
       </property>
       <property name="bottomMargin">
-       <number>14</number>
+       <number>16</number>
       </property>
       <item>
        <widget class="QLabel" name="backend_heading">
         <property name="text">
-         <string>LAB MANGO BACKEND</string>
+         <string>Lab Mango Backend</string>
         </property>
         <property name="role" stdset="0">
          <string>section-eyebrow</string>
@@ -153,13 +153,13 @@
       <item>
        <layout class="QFormLayout" name="backend_form">
         <property name="labelAlignment">
-         <set>Qt::AlignmentFlag::AlignRight|Qt::AlignmentFlag::AlignTrailing|Qt::AlignmentFlag::AlignVCenter</set>
+         <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
         </property>
         <property name="horizontalSpacing">
-         <number>12</number>
+         <number>14</number>
         </property>
         <property name="verticalSpacing">
-         <number>9</number>
+         <number>10</number>
         </property>
         <item row="0" column="0">
          <widget class="QLabel" name="label_web_app">
@@ -167,7 +167,16 @@
            <string>Web App URL</string>
           </property>
           <property name="role" stdset="0">
-           <string>hint</string>
+           <string>field-label</string>
+          </property>
+          <property name="minimumSize">
+           <size>
+            <width>128</width>
+            <height>0</height>
+           </size>
+          </property>
+          <property name="alignment">
+           <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
           </property>
          </widget>
         </item>
@@ -184,7 +193,16 @@
            <string>Backend URL</string>
           </property>
           <property name="role" stdset="0">
-           <string>hint</string>
+           <string>field-label</string>
+          </property>
+          <property name="minimumSize">
+           <size>
+            <width>128</width>
+            <height>0</height>
+           </size>
+          </property>
+          <property name="alignment">
+           <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
           </property>
          </widget>
         </item>
@@ -201,7 +219,16 @@
            <string>Agent UID</string>
           </property>
           <property name="role" stdset="0">
-           <string>hint</string>
+           <string>field-label</string>
+          </property>
+          <property name="minimumSize">
+           <size>
+            <width>128</width>
+            <height>0</height>
+           </size>
+          </property>
+          <property name="alignment">
+           <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
           </property>
          </widget>
         </item>
@@ -235,6 +262,9 @@
           </item>
          </layout>
         </item>
+        <property name="fieldGrowthPolicy">
+         <enum>QFormLayout::FieldGrowthPolicy::AllNonFixedFieldsGrow</enum>
+        </property>
        </layout>
       </item>
      </layout>
@@ -247,24 +277,24 @@
      </property>
      <layout class="QVBoxLayout" name="gateway_card_layout">
       <property name="spacing">
-       <number>10</number>
+       <number>12</number>
       </property>
       <property name="leftMargin">
-       <number>16</number>
+       <number>18</number>
       </property>
       <property name="topMargin">
        <number>14</number>
       </property>
       <property name="rightMargin">
-       <number>16</number>
+       <number>18</number>
       </property>
       <property name="bottomMargin">
-       <number>14</number>
+       <number>16</number>
       </property>
       <item>
        <widget class="QLabel" name="gateway_heading">
         <property name="text">
-         <string>SERVICE GATEWAY</string>
+         <string>Service Gateway</string>
         </property>
         <property name="role" stdset="0">
          <string>section-eyebrow</string>
@@ -274,13 +304,13 @@
       <item>
        <layout class="QFormLayout" name="gateway_form">
         <property name="labelAlignment">
-         <set>Qt::AlignmentFlag::AlignRight|Qt::AlignmentFlag::AlignTrailing|Qt::AlignmentFlag::AlignVCenter</set>
+         <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
         </property>
         <property name="horizontalSpacing">
-         <number>12</number>
+         <number>14</number>
         </property>
         <property name="verticalSpacing">
-         <number>9</number>
+         <number>10</number>
         </property>
         <item row="0" column="0">
          <widget class="QLabel" name="label_gateway_url">
@@ -288,7 +318,16 @@
            <string>Gateway URL</string>
           </property>
           <property name="role" stdset="0">
-           <string>hint</string>
+           <string>field-label</string>
+          </property>
+          <property name="minimumSize">
+           <size>
+            <width>128</width>
+            <height>0</height>
+           </size>
+          </property>
+          <property name="alignment">
+           <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
           </property>
          </widget>
         </item>
@@ -305,7 +344,16 @@
            <string>Auth Status</string>
           </property>
           <property name="role" stdset="0">
-           <string>hint</string>
+           <string>field-label</string>
+          </property>
+          <property name="minimumSize">
+           <size>
+            <width>128</width>
+            <height>0</height>
+           </size>
+          </property>
+          <property name="alignment">
+           <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
           </property>
          </widget>
         </item>
@@ -316,6 +364,9 @@
           </property>
          </widget>
         </item>
+        <property name="fieldGrowthPolicy">
+         <enum>QFormLayout::FieldGrowthPolicy::AllNonFixedFieldsGrow</enum>
+        </property>
        </layout>
       </item>
      </layout>
@@ -328,24 +379,24 @@
      </property>
      <layout class="QVBoxLayout" name="security_card_layout">
       <property name="spacing">
-       <number>10</number>
+       <number>12</number>
       </property>
       <property name="leftMargin">
-       <number>16</number>
+       <number>18</number>
       </property>
       <property name="topMargin">
        <number>14</number>
       </property>
       <property name="rightMargin">
-       <number>16</number>
+       <number>18</number>
       </property>
       <property name="bottomMargin">
-       <number>14</number>
+       <number>16</number>
       </property>
       <item>
        <widget class="QLabel" name="security_heading">
         <property name="text">
-         <string>SECURITY</string>
+         <string>Security</string>
         </property>
         <property name="role" stdset="0">
          <string>section-eyebrow</string>
@@ -355,13 +406,13 @@
       <item>
        <layout class="QFormLayout" name="security_form">
         <property name="labelAlignment">
-         <set>Qt::AlignmentFlag::AlignRight|Qt::AlignmentFlag::AlignTrailing|Qt::AlignmentFlag::AlignVCenter</set>
+         <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
         </property>
         <property name="horizontalSpacing">
-         <number>12</number>
+         <number>14</number>
         </property>
         <property name="verticalSpacing">
-         <number>9</number>
+         <number>10</number>
         </property>
         <item row="0" column="0">
          <widget class="QLabel" name="label_otp_master">
@@ -369,7 +420,16 @@
            <string>OTP Master Code</string>
           </property>
           <property name="role" stdset="0">
-           <string>hint</string>
+           <string>field-label</string>
+          </property>
+          <property name="minimumSize">
+           <size>
+            <width>128</width>
+            <height>0</height>
+           </size>
+          </property>
+          <property name="alignment">
+           <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
           </property>
          </widget>
         </item>
@@ -415,7 +475,16 @@
            <string>Safe Mode</string>
           </property>
           <property name="role" stdset="0">
-           <string>hint</string>
+           <string>field-label</string>
+          </property>
+          <property name="minimumSize">
+           <size>
+            <width>128</width>
+            <height>0</height>
+           </size>
+          </property>
+          <property name="alignment">
+           <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
           </property>
          </widget>
         </item>
@@ -426,6 +495,9 @@
           </property>
          </widget>
         </item>
+        <property name="fieldGrowthPolicy">
+         <enum>QFormLayout::FieldGrowthPolicy::AllNonFixedFieldsGrow</enum>
+        </property>
        </layout>
       </item>
      </layout>
@@ -489,7 +561,7 @@
   <tabstop>cancel_btn</tabstop>
  </tabstops>
  <resources>
-  <include location="../../../../qt_embedded/resources.qrc"/>
+  <include location="../../../../qt_embedded/resources.qrc" />
  </resources>
- <connections/>
+ <connections />
 </ui>

@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'SettingsGui.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.11.0
+## Created by: Qt User Interface Compiler version 6.12.0
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -25,8 +25,8 @@ class Ui_SettingsDialog(object):
     def setupUi(self, SettingsDialog):
         if not SettingsDialog.objectName():
             SettingsDialog.setObjectName(u"SettingsDialog")
-        SettingsDialog.resize(480, 280)
-        SettingsDialog.setMinimumSize(QSize(440, 255))
+        SettingsDialog.resize(500, 315)
+        SettingsDialog.setMinimumSize(QSize(460, 290))
         icon = QIcon()
         icon.addFile(u":/icons/gear.svg", QSize(), QIcon.Mode.Normal, QIcon.State.Off)
         SettingsDialog.setWindowIcon(icon)
@@ -44,7 +44,7 @@ class Ui_SettingsDialog(object):
         self.card_layout = QVBoxLayout(self.settings_card)
         self.card_layout.setSpacing(12)
         self.card_layout.setObjectName(u"card_layout")
-        self.card_layout.setContentsMargins(16, 14, 16, 14)
+        self.card_layout.setContentsMargins(18, 14, 18, 16)
         self.section_heading = QLabel(self.settings_card)
         self.section_heading.setObjectName(u"section_heading")
 
@@ -52,11 +52,14 @@ class Ui_SettingsDialog(object):
 
         self.settings_form = QFormLayout()
         self.settings_form.setObjectName(u"settings_form")
-        self.settings_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignTrailing|Qt.AlignmentFlag.AlignVCenter)
-        self.settings_form.setHorizontalSpacing(12)
-        self.settings_form.setVerticalSpacing(10)
+        self.settings_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
+        self.settings_form.setHorizontalSpacing(14)
+        self.settings_form.setVerticalSpacing(12)
+        self.settings_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.label_debug = QLabel(self.settings_card)
         self.label_debug.setObjectName(u"label_debug")
+        self.label_debug.setMinimumSize(QSize(128, 0))
+        self.label_debug.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.settings_form.setWidget(0, QFormLayout.ItemRole.LabelRole, self.label_debug)
 
@@ -67,6 +70,8 @@ class Ui_SettingsDialog(object):
 
         self.label_sharing = QLabel(self.settings_card)
         self.label_sharing.setObjectName(u"label_sharing")
+        self.label_sharing.setMinimumSize(QSize(128, 0))
+        self.label_sharing.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.settings_form.setWidget(1, QFormLayout.ItemRole.LabelRole, self.label_sharing)
 
@@ -89,6 +94,8 @@ class Ui_SettingsDialog(object):
 
         self.label_quota = QLabel(self.settings_card)
         self.label_quota.setObjectName(u"label_quota")
+        self.label_quota.setMinimumSize(QSize(128, 0))
+        self.label_quota.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.settings_form.setWidget(2, QFormLayout.ItemRole.LabelRole, self.label_quota)
 
@@ -153,13 +160,13 @@ class Ui_SettingsDialog(object):
         self.title_label.setText(QCoreApplication.translate("SettingsDialog", u"Settings", None))
         self.title_label.setProperty(u"role", QCoreApplication.translate("SettingsDialog", u"dialog-title", None))
         self.settings_card.setProperty(u"role", QCoreApplication.translate("SettingsDialog", u"card", None))
-        self.section_heading.setText(QCoreApplication.translate("SettingsDialog", u"GENERAL & STORAGE", None))
+        self.section_heading.setText(QCoreApplication.translate("SettingsDialog", u"General & Storage", None))
         self.section_heading.setProperty(u"role", QCoreApplication.translate("SettingsDialog", u"section-eyebrow", None))
         self.label_debug.setText(QCoreApplication.translate("SettingsDialog", u"Diagnostics", None))
-        self.label_debug.setProperty(u"role", QCoreApplication.translate("SettingsDialog", u"hint", None))
+        self.label_debug.setProperty(u"role", QCoreApplication.translate("SettingsDialog", u"field-label", None))
         self.debug_enabled_checkbox.setText(QCoreApplication.translate("SettingsDialog", u"Debug logging", None))
         self.label_sharing.setText(QCoreApplication.translate("SettingsDialog", u"Sharing directory", None))
-        self.label_sharing.setProperty(u"role", QCoreApplication.translate("SettingsDialog", u"hint", None))
+        self.label_sharing.setProperty(u"role", QCoreApplication.translate("SettingsDialog", u"field-label", None))
         self.sharing_dir_edit.setPlaceholderText(QCoreApplication.translate("SettingsDialog", u"e.g. C:\\sharing", None))
 #if QT_CONFIG(tooltip)
         self.browse_dir_btn.setToolTip(QCoreApplication.translate("SettingsDialog", u"Select sharing directory", None))
@@ -167,7 +174,7 @@ class Ui_SettingsDialog(object):
         self.browse_dir_btn.setText(QCoreApplication.translate("SettingsDialog", u"Browse...", None))
         self.browse_dir_btn.setProperty(u"variant", QCoreApplication.translate("SettingsDialog", u"compact", None))
         self.label_quota.setText(QCoreApplication.translate("SettingsDialog", u"Storage quota", None))
-        self.label_quota.setProperty(u"role", QCoreApplication.translate("SettingsDialog", u"hint", None))
+        self.label_quota.setProperty(u"role", QCoreApplication.translate("SettingsDialog", u"field-label", None))
 #if QT_CONFIG(tooltip)
         self.user_quota_btn.setToolTip(QCoreApplication.translate("SettingsDialog", u"Open user storage quota configuration file", None))
 #endif // QT_CONFIG(tooltip)
