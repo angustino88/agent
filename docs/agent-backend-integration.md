@@ -123,11 +123,11 @@ Discovery rows never count as presence, reporting or alerts.
 
 ## Behaviour changes
 
-- An administrator login without a booking reports activity `active` and is never marked `inactive`
-  (it used to come from a booking project named "maintenance", which the agent API no longer returns).
-  The agent does not report `maintaining`: maintenance is a Downtime window scheduled in the lab app, and
-  the backend shows `maintaining` for a computer (or its bench) while such a window is current. The backend
-  refuses a report with `status: maintaining` (`422 validation_failed`); there is no fallback.
+- An administrator login without a booking reports activity `active` and is never marked `inactive`.
+  The agent reports only what it observes (`offline`, `free`, `active`, `inactive`). Maintenance is a
+  Downtime window scheduled in the lab app; the backend shows `maintaining` for a computer (or its bench)
+  while such a window is current, and refuses an agent report with `status: maintaining`
+  (`422 validation_failed`).
 - Booking codes: only the `BOOKING-` prefix is normalised; the rest is matched exactly by the backend.
 ## Headless runner, OS service & diagnostics
 
