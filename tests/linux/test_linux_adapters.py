@@ -50,7 +50,18 @@ def test_scan_sysfs_usb_builds_portable_and_port_bound_pnp_ids(tmp_path):
     (d2 / "bDeviceClass").write_text("00\n", encoding="utf-8")
 
     # 3. Entries that MUST be skipped: root hub, hub class 09, USB interface
-    for skip_name, cls in (("usb1", "09"), ("1-1", "09"), ("1-2:1.0", "00")):
+    from src.core.monitoring.linux_usb import _is_usb_device_dir
+
+    assert _is_usb_device_dir("1-2") is True
+    assert _is_usb_device_dir("1-2.1") is True
+    assert _is_usb_device_dir("usb1") is False
+    assert _is_usb_device_dir("1-2:1.0") is False
+
+    skip_entries = [("usb1", "09"), ("1-1", "09")]
+    if os.name == "posix":
+        # Windows NTFS forbids ':' in directory names.
+        skip_entries.append(("1-2:1.0", "00"))
+    for skip_name, cls in skip_entries:
         s = sysfs / skip_name
         s.mkdir()
         (s / "idVendor").write_text("1d6b\n", encoding="utf-8")
