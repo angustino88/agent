@@ -9,6 +9,7 @@ from src.utils.config import ConfigFileManager
 from src.mvc.config import RuntimeDir, BundledPath, LogFile, ConfigFile, ServiceUrl
 from prj.config.version.version_config import VersionConfig
 from prj.config.builder.build_config import BuildConfig
+from src.core.agent_api.identity import default_agent_home
 
 
 def _resolve_repo_root() -> Path:
@@ -45,8 +46,22 @@ except ImportError:
         BUILD_DATE: str = "dev"
 
 
-_LOCALAPPDATA: str = os.getenv("LOCALAPPDATA", "")
-_PROGRAMDATA: str = os.getenv("PROGRAMDATA", r"C:\ProgramData")
+if os.name == "nt":
+    _LOCAL_BASE: str = os.getenv("LOCALAPPDATA", "")
+    _SHARED_BASE: str = os.getenv("PROGRAMDATA", r"C:\ProgramData")
+else:
+    _LOCAL_BASE = os.getenv("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    _sys_shared = Path("/var/lib")
+    _SHARED_BASE = (
+        str(_sys_shared)
+        if os.access(_sys_shared, os.W_OK)
+        else str(Path.home() / ".local" / "share")
+    )
+
+
+def _platform_app_dir(base: str, app_name: str) -> str:
+    folder = app_name if os.name == "nt" else app_name.lower()
+    return PathUtil.join(base, folder)
 
 
 def is_development_mode() -> bool:
@@ -95,11 +110,11 @@ class AppConfig(BaseModel):
     APP_ICON: BundledPath = PathUtil.join(BUNDLE_DIR, BuildConfig.ICON_PATH)
     ASSET_DIR: BundledPath = PathUtil.join(BUNDLE_DIR, "assets")
 
-    # Local app data
-    LOCAL_APP_DIR: RuntimeDir = PathUtil.join(_LOCALAPPDATA, APP_NAME)
+    # Local per-user app data
+    LOCAL_APP_DIR: RuntimeDir = _platform_app_dir(_LOCAL_BASE, APP_NAME)
 
-    # Shared machine-wide app data (all Windows users)
-    SHARED_APP_DIR: RuntimeDir = PathUtil.join(_PROGRAMDATA, APP_NAME)
+    # Shared machine-wide app data (Windows: %PROGRAMDATA%\LabMango; Linux: /var/lib/labmango or ~/.local/share/labmango)
+    SHARED_APP_DIR: RuntimeDir = _platform_app_dir(_SHARED_BASE, APP_NAME)
     SHARED_INFO_DIR: RuntimeDir = PathUtil.join(SHARED_APP_DIR, "info")
     APP_CONFIG_FILE: ConfigFile = PathUtil.join(SHARED_INFO_DIR, "app_config.yml")
 
@@ -118,8 +133,8 @@ class AppConfig(BaseModel):
     USER_QUOTA_CONFIG_FILE: ConfigFile = PathUtil.join(SHARED_INFO_DIR, "user_quota_config.json")
 
     # Agent identity and backend delivery state (machine-wide; shared with the command line)
-    AGENT_DIR: RuntimeDir = PathUtil.join(SHARED_APP_DIR, "agent")
-    SESSION_LOG_OUTBOX_FILE: ConfigFile = PathUtil.join(SHARED_APP_DIR, "agent", "session_log_outbox.json")
+    AGENT_DIR: RuntimeDir = str(default_agent_home(APP_NAME))
+    SESSION_LOG_OUTBOX_FILE: ConfigFile = PathUtil.join(str(default_agent_home(APP_NAME)), "session_log_outbox.json")
 
     USER_MANUAL_URL: str = "https://labmango.readthedocs.io/en/latest/"
 

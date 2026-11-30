@@ -10,11 +10,17 @@ Device Scan dialog, so a coordinator can register a new device's PnP ID with *Li
 
 from __future__ import annotations
 
+import os
 import threading
 from typing import Callable, Optional
 
-import pythoncom
-import wmi
+try:
+    import pythoncom  # type: ignore[import-not-found]
+    import wmi  # type: ignore[import-not-found]
+except ImportError:
+    pythoncom = None
+    wmi = None
+
 from PySide6.QtCore import Signal
 
 from src.core.agent_api import errors as agent_errors
@@ -24,6 +30,7 @@ from src.core.monitoring import (
     WatchList,
     is_discoverable,
     pnp_device,
+    scan_sysfs_usb,
 )
 from src.mvc.base_thread import BaseThread, EHandle
 
@@ -88,7 +95,7 @@ class PnpDeviceCollector(BaseThread):
     # ------------------------------------------------------------------ thread
 
     def run(self) -> None:
-        if self._scanner is not None:
+        if self._scanner is not None or os.name != "nt" or pythoncom is None:
             return super().run()
         pythoncom.CoInitialize()  # WMI objects belong to the thread that creates them
         try:
@@ -133,6 +140,8 @@ class PnpDeviceCollector(BaseThread):
         self.set_watch_list(WatchList.from_policy(policy.expected_devices))
 
     def _scan(self) -> dict[str, ObservedDevice]:
+        if os.name != "nt" or wmi is None:
+            return scan_sysfs_usb()
         if self._wmi is None:
             self._wmi = wmi.WMI()
         found: dict[str, ObservedDevice] = {}

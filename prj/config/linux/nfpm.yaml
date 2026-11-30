@@ -1,0 +1,32 @@
+name: "labmango-agent"
+arch: "{{NFPM_ARCH}}"
+platform: "linux"
+version: "{{VERSION}}"
+section: "admin"
+priority: "optional"
+maintainer: "{{PACKAGE_AUTHORS}}"
+description: |
+  {{APP_DESCRIPTION}}
+homepage: "https://labmango.readthedocs.io/en/latest/"
+license: "Proprietary"
+
+contents:
+  - src: "{{STAGING_BUNDLE_DIR}}/"
+    dst: "/opt/labmango-agent"
+    file_info:
+      mode: 0755
+  - src: "/opt/labmango-agent/{{BINARY_NAME}}"
+    dst: "/usr/local/bin/labmango-agent"
+    type: symlink
+  - src: "{{STAGING_DESKTOP_FILE}}"
+    dst: "/usr/share/applications/labmango.desktop"
+    file_info:
+      mode: 0644
+  - src: "{{STAGING_DESKTOP_FILE}}"
+    dst: "/etc/xdg/autostart/labmango.desktop"
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: "{{POSTINSTALL_SCRIPT}}"
+  preremove: "{{PREREMOVE_SCRIPT}}"

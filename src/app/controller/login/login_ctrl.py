@@ -8,7 +8,16 @@ import threading
 from dataclasses import dataclass
 from typing import Optional
 
-from pyad import aduser, pyad
+try:
+    from pyad import aduser, pyad  # type: ignore[import-not-found]
+except ImportError:
+    aduser = None
+    pyad = None
+
+try:
+    import pwd
+except ImportError:
+    pwd = None
 
 from src.app.controller.login.login_event_monitor import LoginEventMonitor
 from src.app.model.config.task_schedule_config import TaskScheduleConfig
@@ -24,6 +33,24 @@ from src.mvc.base_controller import BaseController
 from src.mvc.slot_guard import slot_guard
 from src.mvc.task_schedule import task
 from src.utils.remote_desktop import RemoteDesktop
+
+
+def _lookup_posix_user(username: str) -> Optional[UserAttributes]:
+    """Resolve user via POSIX NSS (supports local accounts, SSSD, Winbind, FreeIPA, and LDAP)."""
+    if pwd is None:
+        return None
+    try:
+        entry = pwd.getpwnam(username)
+    except KeyError:
+        return None
+    gecos_parts = [part.strip() for part in (entry.pw_gecos or "").split(",")]
+    display_name = gecos_parts[0] if gecos_parts and gecos_parts[0] else entry.pw_name
+    email = next((part for part in gecos_parts[1:] if "@" in part), "")
+    return UserAttributes(
+        username=entry.pw_name.lower(),
+        user_display_name=display_name,
+        email=email,
+    )
 
 
 @dataclass
@@ -44,7 +71,8 @@ class LoginCtrl(BaseController):
 
     def init(self):
         self._app_settings = self.model.config_model.app_settings
-        pyad.set_defaults(domain=self._app_settings.ad_default_domain)
+        if pyad is not None:
+            pyad.set_defaults(domain=self._app_settings.ad_default_domain)
         self._logger = self.model.logging_model.system_logger
         self._message_box = self.view.message_box
         self._login_view = self.view.login_view
@@ -89,20 +117,25 @@ class LoginCtrl(BaseController):
         return self._app_settings.admin_usernames
 
     def _lookup_user(self, username: str) -> UserAttributes:
-        """Find the user in Active Directory; configured administrators may log in without an entry."""
+        """Find the user in Active Directory (Windows) or NSS/SSSD (Linux); admins may log in without an entry."""
         if not username:
             raise ValueError("Enter a username or a booking code.")
         last_error: Exception | None = None
-        for search_base in (None, *self._app_settings.ad_search_bases):
-            try:
-                ad_user = (
-                    aduser.ADUser.from_cn(username)
-                    if search_base is None
-                    else aduser.ADUser.from_cn(username, search_base=search_base)
-                )
-                return UserAttributes.from_aduser(ad_user)
-            except Exception as e:
-                last_error = e
+        if aduser is not None:
+            for search_base in (None, *self._app_settings.ad_search_bases):
+                try:
+                    ad_user = (
+                        aduser.ADUser.from_cn(username)
+                        if search_base is None
+                        else aduser.ADUser.from_cn(username, search_base=search_base)
+                    )
+                    return UserAttributes.from_aduser(ad_user)
+                except Exception as e:
+                    last_error = e
+        else:
+            posix_user = _lookup_posix_user(username)
+            if posix_user is not None:
+                return posix_user
         if username in self._admin_usernames:
             return UserAttributes(username=username, user_display_name=username)
         raise LookupError(f"Unknown user: {username}") from last_error

@@ -13,6 +13,7 @@ from .devices import (
     pick_interface_name,
     pnp_device,
 )
+from .linux_usb import build_linux_usb_pnp_id, scan_sysfs_usb
 from .reporter import DeviceObservationReporter
 from .watch_list import ExpectedDevice, WatchList
 
@@ -30,10 +31,12 @@ __all__ = [
     "HardwareIdKind",
     "ObservedDevice",
     "WatchList",
+    "build_linux_usb_pnp_id",
     "enumerator",
     "is_discoverable",
     "is_port_bound",
     "normalize_hardware_id",
     "pick_interface_name",
     "pnp_device",
+    "scan_sysfs_usb",
 ]

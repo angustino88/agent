@@ -33,7 +33,7 @@ jobs:
             --with cryptography==46.0.7 \
             --with requests==2.33.1 \
             --with keyring==25.6.0 \
-            pytest -q tests/agent_api tests/runtime tests/monitoring tests/licensing tests/packaging
+            pytest -q tests/agent_api tests/runtime tests/monitoring tests/licensing tests/packaging tests/linux
       - name: CLI smoke tests
         run: |
           uv run --no-project --python 3.12 \

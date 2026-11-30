@@ -1,4 +1,4 @@
-name: Release & NuGet Package
+name: Release & Packages (Windows + Linux)
 
 on:
   push:
@@ -10,6 +10,13 @@ on:
         description: "Push .nupkg to configured NUGET_PUSH_URL feed (requires NUGET_PUSH_URL & NUGET_API_KEY secrets)"
         type: boolean
         default: false
+      linux_profile:
+        description: "Linux bundle profile (desktop = full PySide6 GUI + CLI, headless = CLI/daemon only)"
+        type: choice
+        options:
+          - desktop
+          - headless
+        default: desktop
 
 concurrency:
   group: release-${{ github.ref }}
@@ -47,14 +54,14 @@ jobs:
           uv run --no-project --python 3.12 --with ruff==0.14.3 ruff check src/app src/core src/agent_cli.py src/main.py tests
           uv run --no-project --python 3.12 --with ruff==0.14.3 ruff format --check src/core src/agent_cli.py tests
 
-      - name: Run core, runtime & packaging tests
+      - name: Run core, runtime, Linux & packaging tests
         run: |
           uv run --no-project --python 3.12 \
             --with pytest==8.4.2 \
             --with cryptography==46.0.7 \
             --with requests==2.33.1 \
             --with keyring==25.6.0 \
-            pytest -q tests/agent_api tests/runtime tests/monitoring tests/licensing tests/packaging
+            pytest -q tests/agent_api tests/runtime tests/monitoring tests/licensing tests/packaging tests/linux
 
   build-and-pack:
     name: Build Windows ZIP & Chocolatey NuGet (.nupkg)
@@ -114,7 +121,7 @@ jobs:
           choco uninstall labmango -y
           if (Test-Path "C:\Program Files\LabMango") { throw "Install directory was not cleaned up by uninstall!" }
 
-      - name: Remove private key & compute SHA256SUMS.txt
+      - name: Remove private key & compute SHA256SUMS-windows.txt
         if: always()
         shell: pwsh
         run: |
@@ -125,33 +132,106 @@ jobs:
               $h = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
               "$h  $($f.Name)"
             }
-            $lines | Set-Content -Path "prj\build\app\SHA256SUMS.txt" -Encoding ASCII
+            $lines | Set-Content -Path "prj\build\app\SHA256SUMS-windows.txt" -Encoding ASCII
           }
 
-      - name: Upload release artifacts
+      - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: labmango-release-${{ needs.verify.outputs.version }}
+          name: labmango-release-windows-${{ needs.verify.outputs.version }}
           path: |
             prj/build/app/*.zip
             prj/build/app/*.nupkg
             prj/build/app/meta.json
             prj/build/app/index.json
             prj/build/app/*-sbom.json
-            prj/build/app/SHA256SUMS.txt
+            prj/build/app/SHA256SUMS-windows.txt
+          retention-days: 30
+
+  build-linux:
+    name: Build Linux tar.gz, .deb & .rpm (x64)
+    needs: verify
+    # Build on Ubuntu 22.04 for broad glibc compatibility across Ubuntu 22.04+, Debian 12+, and RHEL 9+.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.32"
+
+      - name: Install Linux Qt runtime libraries & nfpm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libdbus-1-3
+          NFPM_VER="2.41.2"
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VER}/nfpm_${NFPM_VER}_Linux_x86_64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin nfpm
+
+      - name: Install full workspace on Linux
+        run: uv sync --python 3.12 --all-packages --frozen
+
+      - name: Prepare Ed25519 signing key (optional on manual builds)
+        env:
+          ED25519_PRIVATE_KEY_B64: ${{ secrets.ED25519_PRIVATE_KEY_B64 }}
+        run: |
+          if [[ -n "${ED25519_PRIVATE_KEY_B64}" ]]; then
+            printf '%s' "${ED25519_PRIVATE_KEY_B64}" | base64 -d > prj/config/keys/ed25519_priv.pem
+            chmod 600 prj/config/keys/ed25519_priv.pem
+          fi
+
+      - name: Build Linux tar.gz, .deb, and .rpm
+        run: |
+          PROFILE="${{ inputs.linux_profile || 'desktop' }}"
+          uv run python tools/build/scripts/build_linux.py --profile "${PROFILE}" --arch x64 --formats tar,deb,rpm
+
+      - name: Smoke-test Linux tarball, install.sh, CLI, doctor, and clean uninstall
+        run: |
+          mkdir -p /tmp/labmango-linux-test
+          tar -xzf prj/build/linux/labmango-agent-linux-x64.tar.gz -C /tmp/labmango-linux-test
+          sudo /tmp/labmango-linux-test/install.sh install --mode none --prefix /opt/labmango-agent --quiet
+          /usr/local/bin/labmango-agent version --json
+          /usr/local/bin/labmango-agent --home /tmp/labmango-linux-home doctor --offline --json || true
+          sudo /opt/labmango-linux-test/install.sh uninstall --prefix /opt/labmango-agent --purge-state --quiet
+          test ! -d /opt/labmango-agent
+
+      - name: Scrub private key & compute SHA256SUMS-linux-x64.txt
+        if: always()
+        run: |
+          rm -f prj/config/keys/ed25519_priv.pem
+          if [[ -d prj/build/linux ]]; then
+            (cd prj/build/linux && sha256sum *.tar.gz *.deb *.rpm *.json > SHA256SUMS-linux-x64.txt)
+          fi
+
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: labmango-release-linux-${{ needs.verify.outputs.version }}
+          path: |
+            prj/build/linux/*.tar.gz
+            prj/build/linux/*.deb
+            prj/build/linux/*.rpm
+            prj/build/linux/meta-linux-*.json
+            prj/build/linux/SHA256SUMS-linux-x64.txt
           retention-days: 30
 
   publish:
     name: Publish GitHub Release & Optional NuGet Feed
-    needs: [verify, build-and-pack]
+    needs: [verify, build-and-pack, build-linux]
     if: github.ref_type == 'tag' || inputs.publish_nuget == true
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - name: Download built artifacts
+      - name: Download Windows artifacts
         uses: actions/download-artifact@v4
         with:
-          name: labmango-release-${{ needs.verify.outputs.version }}
+          name: labmango-release-windows-${{ needs.verify.outputs.version }}
+          path: release-artifacts
+
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: labmango-release-linux-${{ needs.verify.outputs.version }}
           path: release-artifacts
 
       - name: Create GitHub Release (on tag push)

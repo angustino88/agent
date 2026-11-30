@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ctypes
 import threading
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -95,7 +94,7 @@ class RemoteSessionCtrl(BaseController):
             if event == LoginEvent.REMOTE_LOGIN:
                 RemoteDesktop.disconnect()
             elif event == LoginEvent.SCREEN_LOGIN:
-                ctypes.windll.user32.LockWorkStation()
+                RemoteDesktop.lock_workstation()
             else:
                 self._logger.warning(f"[RemoteSession] Expired with unsupported login event {event!r}")
         except Exception as e:
