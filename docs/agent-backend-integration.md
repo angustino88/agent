@@ -74,7 +74,7 @@ Redirects are never followed. Implementation: `src/core/agent_api/signing.py`, `
 | Agent feature | Before | Now (owner) |
 |---|---|---|
 | Liveness & version | — | `POST /agent/heartbeat` every 60 s with `agent_version` (`BackendModel.send_heartbeat`, `AgentRunner`) |
-| Computer state (OS, IP, disks, system info) | `PUT /api/labs/lab-computers/...` | `PATCH /agent/equipment/state` on startup, change, and every 30 min (checked every 5 min; `SystemStateReporter`, `MonitoringCtrl`, `AgentRunner`) |
+| Computing profile (OS, IP, disks, system info) | `PUT /api/labs/lab-computers/...` | `PATCH /agent/equipment/computing-profile` on startup, change, and every 30 min (checked every 5 min; `ComputingProfileReporter`, `MonitoringCtrl`, `AgentRunner`) |
 | Live activity | `PUT /api/labs/lab-status/sku/{sku}` | `PATCH /agent/equipment/activity` on change and every 5 min (`ActivityCtrl`, `AgentRunner`); reports `offline` on clean shutdown |
 | Storage quota | `POST /api/labs/analytics/storage-quota` | Local `quota_report.json` + `POST /agent/storage-quotas` when supported (`StorageQuotaMonitor`, `BackendModel`) |
 | Remote session log | `POST /api/labs/lab-sessions/log` | `POST /agent/session-logs` through a bounded on-disk outbox, retried with the same `event_key` (`RemoteSessionCtrl`) |

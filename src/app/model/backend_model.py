@@ -33,7 +33,7 @@ from src.core.agent_api import (
     load_credentials,
 )
 from src.core.agent_api import errors as agent_errors
-from src.core.agent_api.client import CAPABILITY_EQUIPMENT_STATE, CAPABILITY_STORAGE_QUOTAS
+from src.core.agent_api.client import CAPABILITY_COMPUTING_PROFILE, CAPABILITY_STORAGE_QUOTAS
 from src.core.licensing import CheckResult, result_body
 from src.core.monitoring import DeviceObservationReporter
 from src.core.runtime import FailureTracker, RunnerLifecycleState, RuntimeStateStore
@@ -251,15 +251,15 @@ class BackendModel(BaseModel):
 
     # ------------------------------------------------------------------ state, activity & storage quotas
 
-    def report_equipment_state(self, state: dict) -> bool:
-        """``PATCH /agent/equipment/state``: report OS, IP, disk usage and system info."""
-        if not self.is_enrolled or not self.supports(CAPABILITY_EQUIPMENT_STATE):
+    def report_computing_profile(self, profile: dict) -> bool:
+        """``PATCH /agent/equipment/computing-profile``: report OS, IP, disk usage and system info."""
+        if not self.is_enrolled or not self.supports(CAPABILITY_COMPUTING_PROFILE):
             return False
         try:
-            self._enrolled_client().report_equipment_state(state)
+            self._enrolled_client().report_computing_profile(profile)
             return True
         except agent_errors.AgentApiError as e:
-            self._logger.warning(f"[Backend] Equipment state report failed: {e}")
+            self._logger.warning(f"[Backend] Computing profile report failed: {e}")
             return False
 
     def report_storage_quotas(self, measured_at: datetime, measurements: list[dict]) -> bool:

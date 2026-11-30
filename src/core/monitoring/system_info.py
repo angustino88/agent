@@ -1,6 +1,6 @@
 """Cross-platform host hardware/OS/disk/network collector and state reporter (Qt-free).
 
-Collects the computing snapshot sent to ``PATCH /agent/equipment/state``:
+Collects the computing profile snapshot sent to ``PATCH /agent/equipment/computing-profile``:
 - ``os_name``: OS display name
 - ``ip_address``: dynamically detected non-loopback IPv4 (prefers the interface routing toward the backend)
 - ``disk_usage``: list of mounted partition usage stats (GB and percent)
@@ -434,13 +434,13 @@ def collect_system_info(
     }
 
 
-def collect_equipment_state(
+def collect_computing_profile(
     *,
     agent_version: str = "0.0.0",
     backend_url: str = "",
     wmi_connection: Any = None,
 ) -> dict[str, Any]:
-    """Build the wire payload for ``PATCH /agent/equipment/state``."""
+    """Build the wire payload for ``PATCH /agent/equipment/computing-profile``."""
     sys_info = collect_system_info(
         agent_version=agent_version,
         backend_url=backend_url,
@@ -455,8 +455,8 @@ def collect_equipment_state(
     }
 
 
-def _state_fingerprint(payload: dict[str, Any]) -> str:
-    """Stable digest of a state snapshot, ignoring volatile timestamp and live RAM fluctuations."""
+def _profile_fingerprint(payload: dict[str, Any]) -> str:
+    """Stable digest of a computing profile snapshot, ignoring volatile timestamp."""
     stable = dict(payload)
     sys_info = dict(payload.get("system_info") or {})
     sys_info.pop("last_updated", None)
@@ -465,10 +465,10 @@ def _state_fingerprint(payload: dict[str, Any]) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-class SystemStateReporter:
-    """Coalesced sender for ``PATCH /agent/equipment/state``.
+class ComputingProfileReporter:
+    """Coalesced sender for ``PATCH /agent/equipment/computing-profile``.
 
-    Sends immediately on startup or whenever the state fingerprint changes, and periodically
+    Sends immediately on startup or whenever the profile fingerprint changes, and periodically
     refreshes every ``resend_interval_s`` seconds even when unchanged.
     """
 
@@ -476,7 +476,7 @@ class SystemStateReporter:
         self,
         *,
         resend_interval_s: float = DEFAULT_STATE_RESEND_SECONDS,
-        collector: Callable[[], dict[str, Any]] = collect_equipment_state,
+        collector: Callable[[], dict[str, Any]] = collect_computing_profile,
         clock: Callable[[], float] = time.monotonic,
         logger: Any = None,
     ):
@@ -494,9 +494,9 @@ class SystemStateReporter:
             self._last_sent_at = 0.0
 
     def report_if_due(self, client: AgentApiClient, *, force: bool = False) -> bool:
-        """Collect and push equipment state if changed or due. Returns True when a report was sent."""
+        """Collect and push computing profile if changed or due. Returns True when a report was sent."""
         payload = self._collector()
-        fingerprint = _state_fingerprint(payload)
+        fingerprint = _profile_fingerprint(payload)
         now = self._clock()
         with self._lock:
             due = (
@@ -508,7 +508,7 @@ class SystemStateReporter:
         if not due:
             return False
         try:
-            client.report_equipment_state(payload)
+            client.report_computing_profile(payload)
         except errors.AgentApiError:
             raise
         with self._lock:
@@ -516,7 +516,7 @@ class SystemStateReporter:
             self._last_sent_at = self._clock()
         if self._logger is not None:
             self._logger.info(
-                "[SystemState] Reported os=%s ip=%s disks=%d",
+                "[ComputingProfile] Reported os=%s ip=%s disks=%d",
                 payload.get("os_name") or "-",
                 payload.get("ip_address") or "-",
                 len(payload.get("disk_usage") or []),

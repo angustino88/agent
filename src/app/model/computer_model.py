@@ -10,8 +10,8 @@ from src.core.monitoring.system_info import (
     _parse_os_release,
     _parse_wmi_date,
     collect_battery_info,
+    collect_computing_profile,
     collect_disk_usage,
-    collect_equipment_state,
     collect_gpu_info,
     collect_memory_info,
     collect_network_info,
@@ -108,8 +108,8 @@ class ComputerModel(BaseModel):
     def get_battery_info(self):
         return collect_battery_info()
 
-    def get_equipment_state(self):
-        return collect_equipment_state(
+    def get_computing_profile(self):
+        return collect_computing_profile(
             agent_version=str(self._app_version),
             backend_url=self._current_backend_url(),
             wmi_connection=self.c,

@@ -1,4 +1,4 @@
-"""Tests for host system info collection, WMI fixes, and SystemStateReporter."""
+"""Tests for host system info collection, WMI fixes, and ComputingProfileReporter."""
 
 from __future__ import annotations
 
@@ -7,9 +7,9 @@ from types import SimpleNamespace
 
 from src.core.agent_api import AgentApiClient, AgentIdentity, AgentKey
 from src.core.monitoring.system_info import (
-    SystemStateReporter,
+    ComputingProfileReporter,
     _wmi_bytes_to_mb,
-    collect_equipment_state,
+    collect_computing_profile,
     collect_system_info,
     detect_primary_ipv4,
 )
@@ -105,18 +105,18 @@ def test_collect_system_info_with_wmi_uses_baseboard_and_converts_gpu_ram():
     assert info["agent_version"] == "2.9.0"
 
 
-def test_collect_equipment_state_matches_backend_wire_shape():
-    state = collect_equipment_state(agent_version="2.9.0")
-    assert set(state) == {"os_name", "ip_address", "disk_usage", "system_info"}
-    assert isinstance(state["os_name"], str)
-    assert isinstance(state["disk_usage"], list)
-    for disk in state["disk_usage"]:
+def test_collect_computing_profile_matches_backend_wire_shape():
+    profile = collect_computing_profile(agent_version="2.9.0")
+    assert set(profile) == {"os_name", "ip_address", "disk_usage", "system_info"}
+    assert isinstance(profile["os_name"], str)
+    assert isinstance(profile["disk_usage"], list)
+    for disk in profile["disk_usage"]:
         assert {"name", "mountpoint", "capacity_gb", "used_gb", "free_gb", "percent"} == set(disk)
-    assert "capacity_gb" in state["system_info"]["memory"]
-    assert "gpus" in state["system_info"]
+    assert "capacity_gb" in profile["system_info"]["memory"]
+    assert "gpus" in profile["system_info"]
 
 
-def test_system_state_reporter_coalesces_unchanged_and_resends_on_change_or_interval():
+def test_computing_profile_reporter_coalesces_unchanged_and_resends_on_change_or_interval():
     now = [1000.0]
     snapshot = {
         "os_name": "Ubuntu 24.04",
@@ -127,7 +127,7 @@ def test_system_state_reporter_coalesces_unchanged_and_resends_on_change_or_inte
     session = FakeSession().queue(200, {"data": {}}).queue(200, {"data": {}}).queue(200, {"data": {}})
     client = _enrolled_client(session)
 
-    reporter = SystemStateReporter(
+    reporter = ComputingProfileReporter(
         resend_interval_s=1800.0,
         collector=lambda: dict(snapshot),
         clock=lambda: now[0],
@@ -137,7 +137,7 @@ def test_system_state_reporter_coalesces_unchanged_and_resends_on_change_or_inte
     assert reporter.report_if_due(client) is True
     assert len(session.sent) == 1
     assert session.sent[0].method == "PATCH"
-    assert session.sent[0].url.endswith("/agent/equipment/state")
+    assert session.sent[0].url.endswith("/agent/equipment/computing-profile")
 
     # Only last_updated changed within interval -> skipped
     now[0] += 60.0

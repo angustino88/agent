@@ -38,8 +38,8 @@ from ..agent_api import (
 )
 from ..agent_api.client import (
     CAPABILITY_ACTIVITY,
+    CAPABILITY_COMPUTING_PROFILE,
     CAPABILITY_DEVICE_OBSERVATIONS,
-    CAPABILITY_EQUIPMENT_STATE,
     CAPABILITY_LICENSE_CHECKS,
 )
 from ..licensing import CheckResult, CheckStatus, SafetyPolicy, parse_checks, preset_executables, result_body, run_check
@@ -47,11 +47,11 @@ from ..licensing.checks import KEY_PATTERN
 from ..licensing.probes import default_allowed_roots
 from ..monitoring import (
     PNP_COLLECTOR_KEY,
+    ComputingProfileReporter,
     DeviceObservationReporter,
     ObservedDevice,
-    SystemStateReporter,
     WatchList,
-    collect_equipment_state,
+    collect_computing_profile,
     pnp_device,
     scan_sysfs_usb,
 )
@@ -176,7 +176,7 @@ class AgentRunner:
         self._policy_etag = ""
         self._watch_list: Optional[WatchList] = None
         self._device_reporter: Optional[DeviceObservationReporter] = None
-        self._state_reporter: Optional[SystemStateReporter] = None
+        self._state_reporter: Optional[ComputingProfileReporter] = None
         self._license_etag = ""
         self._license_checks: list[Any] = []
         self._license_last_run: dict[str, datetime] = {}
@@ -341,12 +341,12 @@ class AgentRunner:
             clock=self._clock,
         )
         collector = self._state_collector or (
-            lambda: collect_equipment_state(
+            lambda: collect_computing_profile(
                 agent_version=self._config.agent_version,
                 backend_url=identity.backend_url,
             )
         )
-        self._state_reporter = SystemStateReporter(
+        self._state_reporter = ComputingProfileReporter(
             collector=collector,
             clock=self._monotonic,
             logger=self._logger,
@@ -450,7 +450,7 @@ class AgentRunner:
     def _run_state_sync(self) -> tuple[bool, float]:
         if self._client is None or self._state_reporter is None or not self._config.enable_state_reporting:
             return False, self._config.state_interval_s
-        if CAPABILITY_EQUIPMENT_STATE not in self._capabilities:
+        if CAPABILITY_COMPUTING_PROFILE not in self._capabilities:
             return False, jittered_interval(self._config.state_interval_s, jitter_ratio=self._config.jitter_ratio)
         try:
             sent = self._state_reporter.report_if_due(self._client)
@@ -462,7 +462,7 @@ class AgentRunner:
                 is_auth_error=isinstance(error, errors.Unauthenticated),
                 retry_after=error.retry_after,
             )
-            self._logger.warning("[Runner] Equipment state report failed (retry in %.1fs): %s", delay, error)
+            self._logger.warning("[Runner] Computing profile report failed (retry in %.1fs): %s", delay, error)
             return False, delay
 
     def _run_activity_sync(self) -> tuple[bool, float]:

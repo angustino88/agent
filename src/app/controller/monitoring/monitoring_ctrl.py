@@ -11,12 +11,12 @@ from src.app.controller.monitoring.pnp_device_collector import PnpDeviceCollecto
 from src.app.controller.monitoring.storage_quota_monitor import StorageQuotaMonitor
 from src.app.model.config.task_schedule_config import TaskScheduleConfig
 from src.core.agent_api import errors as agent_errors
-from src.core.agent_api.client import CAPABILITY_EQUIPMENT_STATE
+from src.core.agent_api.client import CAPABILITY_COMPUTING_PROFILE
 from src.core.monitoring import (
     DISCOVERY_COLLECTOR_KEY,
     PNP_COLLECTOR_KEY,
+    ComputingProfileReporter,
     DeviceObservationReporter,
-    SystemStateReporter,
     WatchList,
 )
 from src.mvc.base_controller import BaseController
@@ -31,7 +31,7 @@ class MonitoringCtrl(BaseController):
         self._device_collector: Optional[PnpDeviceCollector] = None
         self._storage_quota_monitor: Optional[StorageQuotaMonitor] = None
         self._license_collector: Optional[LicenseCollector] = None
-        self._state_reporter: Optional[SystemStateReporter] = None
+        self._state_reporter: Optional[ComputingProfileReporter] = None
 
     def init(self):
         if self._initialized:
@@ -52,8 +52,8 @@ class MonitoringCtrl(BaseController):
         )
         self._storage_quota_monitor.exception.connect(self._log_exception)
 
-        self._state_reporter = SystemStateReporter(
-            collector=self._computer_model.get_equipment_state,
+        self._state_reporter = ComputingProfileReporter(
+            collector=self._computer_model.get_computing_profile,
             logger=self._logger,
         )
 
@@ -106,12 +106,12 @@ class MonitoringCtrl(BaseController):
         """Report OS, IP address, disk usage and hardware/system info (coalesced by fingerprint)."""
         if not self._initialized or self._state_reporter is None or not self._backend_model.is_enrolled:
             return
-        if not self._backend_model.supports(CAPABILITY_EQUIPMENT_STATE):
+        if not self._backend_model.supports(CAPABILITY_COMPUTING_PROFILE):
             return
         try:
             self._state_reporter.report_if_due(self._backend_model.client)
         except agent_errors.AgentApiError as e:
-            self._logger.warning(f"[Monitoring] Computer state report failed: {e}")
+            self._logger.warning(f"[Monitoring] Computing profile report failed: {e}")
 
     @task(schedule=TaskScheduleConfig.MONITORING_POLICY_SYNC, heavy=True)
     def sync_monitoring_policy(self):
@@ -177,5 +177,5 @@ class MonitoringCtrl(BaseController):
         return self._storage_quota_monitor
 
     @property
-    def state_reporter(self) -> Optional[SystemStateReporter]:
+    def state_reporter(self) -> Optional[ComputingProfileReporter]:
         return self._state_reporter

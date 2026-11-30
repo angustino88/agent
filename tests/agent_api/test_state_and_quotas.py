@@ -66,9 +66,11 @@ def test_client_heartbeat_sends_agent_version_and_reports_state_and_quotas():
     assert hb.status == "ok"
     assert json.loads(session.sent[0].body) == {"agent_version": "2.9.0"}
 
-    client.report_equipment_state({"os_name": "Ubuntu", "ip_address": "10.0.0.5", "disk_usage": [], "system_info": {}})
+    client.report_computing_profile(
+        {"os_name": "Ubuntu", "ip_address": "10.0.0.5", "disk_usage": [], "system_info": {}}
+    )
     assert session.sent[1].method == "PATCH"
-    assert session.sent[1].url.endswith("/agent/equipment/state")
+    assert session.sent[1].url.endswith("/agent/equipment/computing-profile")
 
     client.report_storage_quotas(
         {
@@ -122,7 +124,7 @@ def test_headless_runner_reports_state_activity_devices_and_rejected_license_che
                         "enrollment",
                         "request_signature_v1",
                         "heartbeat",
-                        "equipment_state",
+                        "computing_profile",
                         "activity",
                         "device_observations",
                         "license_checks",
@@ -133,7 +135,7 @@ def test_headless_runner_reports_state_activity_devices_and_rejected_license_che
         )
         # 2. POST /agent/heartbeat
         .queue(200, {"data": {"status": "ok", "last_seen_at": "2026-11-30T10:00:05Z"}})
-        # 3. PATCH /agent/equipment/state
+        # 3. PATCH /agent/equipment/computing-profile
         .queue(200, {"data": {"os_name": "Linux", "ip_address": "10.0.0.10"}})
         # 4. PATCH /agent/equipment/activity (free)
         .queue(200, {"data": {"status": {"value": "free"}}})
@@ -231,7 +233,7 @@ def test_headless_runner_reports_state_activity_devices_and_rejected_license_che
     assert paths == [
         ("GET", "/agent/info"),
         ("POST", "/agent/heartbeat"),
-        ("PATCH", "/agent/equipment/state"),
+        ("PATCH", "/agent/equipment/computing-profile"),
         ("PATCH", "/agent/equipment/activity"),
         ("GET", "/agent/monitoring-policy"),
         ("POST", "/agent/device-observations/actions/report"),

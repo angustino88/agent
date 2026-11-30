@@ -42,7 +42,7 @@ from .signing import AgentKey, new_nonce, request_message
 PATH_INFO = "/agent/info"
 PATH_ENROLLMENTS = "/agent/enrollments"
 PATH_HEARTBEAT = "/agent/heartbeat"
-PATH_EQUIPMENT_STATE = "/agent/equipment/state"
+PATH_COMPUTING_PROFILE = "/agent/equipment/computing-profile"
 PATH_ACTIVITY = "/agent/equipment/activity"
 PATH_STORAGE_QUOTAS = "/agent/storage-quotas"
 PATH_SESSION_LOGS = "/agent/session-logs"
@@ -54,7 +54,7 @@ PATH_BOOKING_COMPLETE = "/agent/bookings/actions/complete"
 PATH_BOOKING_EXTEND = "/agent/bookings/actions/extend"
 PATH_LICENSE_CHECKS = "/agent/license-checks"
 PATH_USER_ACCESS = "/agent/users/actions/check-access"
-CAPABILITY_EQUIPMENT_STATE = "equipment_state"
+CAPABILITY_COMPUTING_PROFILE = "computing_profile"
 CAPABILITY_ACTIVITY = "activity"
 CAPABILITY_STORAGE_QUOTAS = "storage_quotas"
 CAPABILITY_DEVICE_OBSERVATIONS = "device_observations"
@@ -336,9 +336,9 @@ class AgentApiClient:
         data = self.request("POST", PATH_HEARTBEAT, json_body=body).data or {}
         return Heartbeat(status=str(data.get("status", "")), last_seen_at=parse_datetime(data.get("last_seen_at")))
 
-    def report_equipment_state(self, state: dict) -> dict:
-        """``PATCH /agent/equipment/state``: report OS, IP address, disk usage and system info."""
-        return self.request("PATCH", PATH_EQUIPMENT_STATE, json_body=state).data or {}
+    def report_computing_profile(self, profile: dict) -> dict:
+        """``PATCH /agent/equipment/computing-profile``: report OS, IP address, disk usage and system info."""
+        return self.request("PATCH", PATH_COMPUTING_PROFILE, json_body=profile).data or {}
 
     def report_activity(self, report: ActivityReport) -> dict:
         return self.request("PATCH", PATH_ACTIVITY, json_body=report.to_body()).data or {}
