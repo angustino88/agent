@@ -139,5 +139,11 @@ class BuildConfig:
     # Add module names to exclude from build
     #=========================================
     EXCLUDE = [
-        'PySide6.QtWebEngineCore'
+        'PySide6.QtWebEngineCore',
+        # Desktop UI uses PySide6; excluding tkinter/_tkinter prevents transitive
+        # imports (e.g. via PyAutoGUI/mouseinfo/pymsgbox) from bundling PyInstaller's
+        # pyi_rth__tkinter runtime hook, which crashes at startup when _tcl_data is
+        # absent in Windows Python 3.13+/3.14 venvs.
+        'tkinter',
+        '_tkinter',
     ]

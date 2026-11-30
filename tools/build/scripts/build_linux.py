@@ -131,7 +131,7 @@ def _run_pyinstaller(profile: str, work_dir: Path, dist_dir: Path) -> Path:
             if excluded:
                 args.append(f"--exclude-module={excluded}")
     else:
-        for mod in ("PySide6", "shiboken6", "tkinter", "pyautogui", "numpy", "openpyxl"):
+        for mod in ("PySide6", "shiboken6", "tkinter", "_tkinter", "pyautogui", "numpy", "openpyxl"):
             args.append(f"--exclude-module={mod}")
 
     PyInstaller.__main__.run(args)

@@ -195,3 +195,10 @@ def test_build_nuget_rejects_zip_missing_exe_or_setup(tmp_path):
 
     with pytest.raises(ValueError, match="setup.bat"):
         build_nuget_mod.validate_zip_archive(no_setup_zip, "LabMango", require_setup=True)
+
+
+def test_build_config_excludes_tkinter_runtime_hook():
+    """PySide6 app must exclude tkinter/_tkinter so pyi_rth__tkinter is never bundled."""
+    excluded = set(BuildConfig.EXCLUDE)
+    assert "tkinter" in excluded
+    assert "_tkinter" in excluded
