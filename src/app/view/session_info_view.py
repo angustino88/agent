@@ -63,10 +63,10 @@ class SessionInfoView(QDialog, BaseView, metaclass=metaclass_factory(QDialog, Ba
 
         dot = self.ui.session_mode_dot
         pill = self.ui.session_mode_pill
-        if session.is_maintenance:
-            pill.setText("Maintenance")
+        if session.is_admin_session:
+            pill.setText("Admin")
             dot.setProperty("state", "info")
-            self.ui.status_hint_label.setText("Admin maintenance")
+            self.ui.status_hint_label.setText("Administrator session")
         elif session.has_booking:
             pill.setText("Booked")
             dot.setProperty("state", "ok")

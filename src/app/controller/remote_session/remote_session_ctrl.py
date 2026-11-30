@@ -142,8 +142,8 @@ class RemoteSessionCtrl(BaseController):
             booking_code=booking.booking_code if booking else None,
             starts_at=booking.starts_at if booking else None,
             ends_at=booking.ends_at if booking else None,
-            # An administrator without a booking is maintaining the computer.
-            is_maintenance=login_info.login_mode.is_admin and booking is None,
+            # An administrator without a booking. This says nothing about maintenance (a backend Downtime window).
+            is_admin_session=login_info.login_mode.is_admin and booking is None,
         )
         self._logger.info(f"[RemoteSession] Started {self._session}")
         self._warned_at.clear()
