@@ -20,7 +20,7 @@ import requests
 
 from src.app.model.config.task_schedule_config import TaskScheduleConfig
 from src.app.model.types.activity_status import ActivityStatus
-from src.app.model.types.booking import Booking, BookingStatus
+from src.app.model.types.booking import Booking, BookingRefused, BookingStatus
 from src.app.model.types.remote_session import RemoteSession
 from src.core.agent_api import (
     ActivityReport,
@@ -58,6 +58,7 @@ class BackendModel(BaseModel):
         self._pending_license_reports: dict[str, tuple[str, dict]] = {}  # check key -> (idempotency key, body)
         self._last_heartbeat_ok: Optional[bool] = None
         self._last_heartbeat_at: Optional[datetime] = None
+        self._operator_cache: dict[str, tuple[float, Optional[bool]]] = {}  # username -> (read at, answer)
 
     def init(self):
         self._app_config = self.model.config_model.app_config
@@ -295,13 +296,12 @@ class BackendModel(BaseModel):
     def validate_booking(self, booking_code: str) -> Booking:
         """Read-only eligibility check (does not check in).
 
-        Raises LookupError when the code cannot be used on this computer now: unknown, not
-        approved, cancelled, finished, another bench or outside its window. The backend gives one
-        answer for all of these on purpose.
+        Raises :class:`BookingRefused` when the code cannot be used on this computer now, with the
+        backend's reason (``not_found``, ``wrong_computer``, ``not_started``, ...) when it gives one.
         """
         result = self._enrolled_client().validate_booking(booking_code)
         if not result.ok:
-            raise LookupError("Booking cannot be used on this computer now")
+            raise _refused(result)
         return _booking(result, BookingStatus.RESERVED)
 
     def get_running_booking(self, booking_code: str) -> Optional[Booking]:
@@ -313,7 +313,7 @@ class BackendModel(BaseModel):
         """Start (or resume) the booking for this login; safe to repeat."""
         result = self._enrolled_client().check_in_booking(booking_code)
         if not result.ok:
-            raise PermissionError("Booking cannot be started on this computer now")
+            raise _refused(result)
         return _booking(result, BookingStatus.IN_PROGRESS)
 
     def complete_booking(self, booking_code: str) -> None:
@@ -329,6 +329,37 @@ class BackendModel(BaseModel):
         if not result.ok:
             raise RuntimeError("Booking could not be extended (no running booking on this computer)")
         return _booking(result, BookingStatus.IN_PROGRESS)
+
+    # ------------------------------------------------------------------ people
+
+    OPERATOR_TTL_S = 300
+
+    def lab_operator_status(self, username: str) -> Optional[bool]:
+        """Whether Lab Mango says ``username`` is a lab operator (coordinator or administrator).
+
+        ``None`` when the backend cannot answer: not enrolled, unreachable, too old (no ``user_access``
+        capability) or no Lab Mango account has this username. The caller then decides from the local
+        list. Answers are cached for ``OPERATOR_TTL_S`` so role changes reach this computer within minutes.
+        This only enables screens on this computer; the backend checks permissions itself.
+        """
+        name = (username or "").strip().lower()
+        if not name or not self.is_enrolled:
+            return None
+        with self._lock:
+            cached = self._operator_cache.get(name)
+        if cached is not None and time.monotonic() - cached[0] < self.OPERATOR_TTL_S:
+            return cached[1]
+        if not self.supports("user_access"):
+            return None
+        try:
+            access = self._enrolled_client().check_user_access(name)
+        except agent_errors.AgentApiError as e:
+            self._logger.warning(f"[Backend] operator check failed for {name}: {e}")
+            return cached[1] if cached is not None else None
+        answer = access.is_lab_operator if access.is_known else None
+        with self._lock:
+            self._operator_cache[name] = (time.monotonic(), answer)
+        return answer
 
     # ------------------------------------------------------------------ capabilities
 
@@ -444,6 +475,15 @@ def _booking(result: BookingResult, status: BookingStatus) -> Booking:
         starts_at=_local_minutes(result.starts_at),
         ends_at=_local_minutes(result.ends_at),
         status=status,
+    )
+
+
+def _refused(result: BookingResult) -> BookingRefused:
+    return BookingRefused(
+        code=result.refusal_code,
+        message=result.refusal_message,
+        starts_at=_local_minutes(result.starts_at),
+        ends_at=_local_minutes(result.ends_at),
     )
 
 

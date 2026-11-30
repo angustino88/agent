@@ -68,7 +68,9 @@ class BookingResult:
     """Outcome of validate / check-in / complete / extend.
 
     ``ok`` is the operation's flag (``is_eligible``, ``is_checked_in``, ``is_completed`` or
-    ``is_extended``). When ``ok`` is false the backend deliberately returns no other fields.
+    ``is_extended``). When validate or check-in refuses, a backend with the
+    ``booking_refusal_reasons`` capability says why in ``refusal_code`` / ``refusal_message`` (and the
+    booking's times when it is on this computer's bench); older backends send no reason.
     """
 
     ok: bool
@@ -76,18 +78,46 @@ class BookingResult:
     starts_at: Optional[datetime] = None
     ends_at: Optional[datetime] = None
     booked_for: Optional[str] = None
+    refusal_code: str = ""
+    refusal_message: str = ""
 
     @classmethod
     def from_data(cls, data: dict, flag: str) -> "BookingResult":
         ok = bool(data.get(flag, False))
         if not ok:
-            return cls(ok=False)
+            refusal = data.get("refusal") if isinstance(data.get("refusal"), dict) else {}
+            return cls(
+                ok=False,
+                starts_at=parse_datetime(refusal.get("starts_at")),
+                ends_at=parse_datetime(refusal.get("ends_at")),
+                refusal_code=str(refusal.get("code") or ""),
+                refusal_message=str(refusal.get("message") or ""),
+            )
         return cls(
             ok=True,
             booking_code=str(data.get("booking_code", "")),
             starts_at=parse_datetime(data.get("starts_at")),
             ends_at=parse_datetime(data.get("ends_at")),
             booked_for=data.get("booked_for"),
+        )
+
+
+@dataclass(frozen=True)
+class UserAccess:
+    """What the backend says about a person signing in (``POST /agent/users/actions/check-access``)."""
+
+    username: str
+    is_known: bool
+    is_active: bool
+    is_lab_operator: bool
+
+    @classmethod
+    def from_data(cls, data: dict, username: str = "") -> "UserAccess":
+        return cls(
+            username=str(data.get("username") or username),
+            is_known=bool(data.get("is_known", False)),
+            is_active=bool(data.get("is_active", False)),
+            is_lab_operator=bool(data.get("is_lab_operator", False)),
         )
 
 

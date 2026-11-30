@@ -263,3 +263,44 @@ def test_client_context_manager_and_set_logger(session):
         c.set_logger(_Logger())
         c.get_info()
     assert any("GET /agent/info" in line for line in logs)
+
+
+def test_booking_refusal_carries_reason_and_times(client, session):
+    session.queue(
+        200,
+        {
+            "data": {
+                "is_eligible": False,
+                "refusal": {
+                    "code": "not_started",
+                    "message": "This booking has not started yet.",
+                    "starts_at": "2026-11-18T07:00:00Z",
+                    "ends_at": "2026-11-18T08:00:00Z",
+                },
+            }
+        },
+    )
+    result = client.validate_booking("BOOKING-1")
+    assert result.ok is False
+    assert (result.refusal_code, result.refusal_message) == ("not_started", "This booking has not started yet.")
+    assert result.starts_at.hour == 7 and result.ends_at.hour == 8
+    assert result.booked_for is None
+
+
+def test_check_in_refusal_without_times(client, session):
+    session.queue(200, {"data": {"is_checked_in": False, "refusal": {"code": "wrong_computer", "message": "x"}}})
+    result = client.check_in_booking("BOOKING-1")
+    assert result.ok is False and result.refusal_code == "wrong_computer" and result.starts_at is None
+
+
+def test_check_user_access_is_signed_and_parsed(client, session, key):
+    session.queue(
+        200,
+        {"data": {"username": "Operator", "is_known": True, "is_active": True, "is_lab_operator": True}},
+    )
+    access = client.check_user_access("operator")
+    sent = session.sent[0]
+    assert sent.method == "POST" and sent.url.endswith("/agent/users/actions/check-access")
+    assert json.loads(sent.body) == {"username": "operator"}
+    _verify(sent, key, "/agent/users/actions/check-access")
+    assert access.is_known and access.is_active and access.is_lab_operator and access.username == "Operator"
