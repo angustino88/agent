@@ -1,94 +1,141 @@
-﻿# IMPORTANT: Before releasing this package, copy/paste the next 2 lines into PowerShell to remove all comments from this file:
-#   $f='c:\path\to\thisFile.ps1'
-#   gc $f | ? {$_ -notmatch "^\s*#"} | % {$_ -replace '(^.*?)\s*?[^``]#.*','$1'} | Out-File $f+".~" -en utf8; mv -fo $f+".~" $f
-
-## NOTE: In 80-90% of the cases (95% with licensed versions due to Package Synchronizer and other enhancements),
-## AutoUninstaller should be able to detect and handle registry uninstalls without a chocolateyUninstall.ps1.
-## See https://docs.chocolatey.org/en-us/choco/commands/uninstall
-## and https://docs.chocolatey.org/en-us/create/functions/uninstall-chocolateypackage
-
-## If this is an MSI, ensure 'softwareName' is appropriate, then clean up comments and you are done.
-## If this is an exe, change fileType, silentArgs, and validExitCodes
-
 $ErrorActionPreference = 'Stop'
 
-# ------------------------------
-# Configuration (must match install defaults)
-# ------------------------------
-$packageName = '{{APP_NAME}}'
-$appName     = '{{APP_NAME}}'
-$defaultInstallPath = "C:\Program Files\$appName"
-$exeLinkName = "$appName.lnk"
+# ============================================================================
+# {{APP_DISPLAY_NAME}} — Chocolatey Uninstall Script
+#
+# Supported package parameters (--params "'/Key ...'"):
+#   /InstallPath:<dir>  Override detected install path
+#   /PurgeState         Also delete machine identity & outbox under %PROGRAMDATA%\{{APP_NAME}}\agent
+# ============================================================================
 
-# Allow custom install path via choco params: --params "'/InstallPath:C:\Apps\$appName'"
+$packageName    = '{{PACKAGE_ID}}'
+$appName        = '{{APP_NAME}}'
+$appDisplayName = '{{APP_DISPLAY_NAME}}'
+$serviceName    = '{{SERVICE_NAME}}'
+
+$programDataDir = Join-Path $Env:ProgramData $appName
+$manifestPath   = Join-Path $programDataDir 'install_manifest.json'
+
+$manifest = $null
+if (Test-Path $manifestPath) {
+    try {
+        $manifest = Get-Content -Path $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        Write-Warning "Could not read install manifest at ${manifestPath}: $_"
+    }
+}
+
 $pp = Get-PackageParameters
-$installPath = if ($pp.InstallPath) { $pp.InstallPath } else { $defaultInstallPath }
+$installPath = if ($pp.InstallPath) {
+    $pp.InstallPath.Trim().TrimEnd('\')
+} elseif ($manifest -and $manifest.installPath) {
+    [string]$manifest.installPath
+} else {
+    Join-Path $Env:ProgramFiles $appName
+}
+$purgeState = [bool]$pp.PurgeState
 
-Write-Host "Starting uninstall of $packageName..." -ForegroundColor Cyan
-Write-Host "Using install path: $installPath" -ForegroundColor Cyan
+Write-Host "Uninstalling $appDisplayName from $installPath..." -ForegroundColor Cyan
 
 # ------------------------------
-# Remove shortcuts
+# 1. Stop service & running processes (idempotent)
 # ------------------------------
-$startMenuLink = Join-Path $Env:ProgramData "Microsoft\Windows\Start Menu\Programs\$exeLinkName"
-$desktopLink   = Join-Path ([Environment]::GetFolderPath('Desktop')) $exeLinkName
-
-foreach ($link in @($startMenuLink, $desktopLink)) {
-    if (Test-Path $link) {
-        Write-Host "Removing shortcut: $link" -ForegroundColor Yellow
-        Remove-Item $link -Force -ErrorAction SilentlyContinue
-    }
+$svc = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+if ($svc -and $svc.Status -ne 'Stopped') {
+    Write-Host "Stopping Windows Service '$serviceName'..." -ForegroundColor Yellow
+    Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue
+    try { $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(15)) } catch { }
+}
+$procs = @(Get-Process -Name $appName -ErrorAction SilentlyContinue)
+if ($procs.Count -gt 0) {
+    Write-Host "Stopping running '$appName' process(es)..." -ForegroundColor Yellow
+    $procs | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
 }
 
 # ------------------------------
-# Remove PATH entry (Machine)
-# ------------------------------
-$machinePath = [Environment]::GetEnvironmentVariable('PATH', 'Machine')
-if ($machinePath -and ($machinePath -like "*$installPath*")) {
-    Write-Host "Removing $installPath from system PATH" -ForegroundColor Yellow
-
-    $parts = $machinePath -split ';' | Where-Object {
-        $_ -and ($_.TrimEnd('\') -ne $installPath.TrimEnd('\'))
-    }
-
-    $newPath = ($parts -join ';').TrimEnd(';')
-    [Environment]::SetEnvironmentVariable('PATH', $newPath, 'Machine')
-}
-
-# ------------------------------
-# Run vendor uninstall (setup.bat -1) if present
+# 2. Remove scheduled task, registry startup & Windows Service via setup.bat
 # ------------------------------
 $setupBat = Join-Path $installPath '_internal\setup.bat'
 if (Test-Path $setupBat) {
-    Write-Host "Found setup.bat — running uninstall: `"$setupBat -1`"" -ForegroundColor Cyan
-    $proc = Start-Process -FilePath 'cmd.exe' -ArgumentList "/c `"$setupBat`" < nul -1" -WorkingDirectory $installPath -NoNewWindow -Wait -PassThru
+    Write-Host "Removing host startup configuration via setup.bat..." -ForegroundColor Cyan
+    $proc = Start-Process -FilePath 'cmd.exe' `
+        -ArgumentList "/c `"`"$setupBat`" uninstall --quiet`"" `
+        -WorkingDirectory $installPath `
+        -NoNewWindow -Wait -PassThru
     if ($proc.ExitCode -ne 0) {
-        Write-Warning "setup.bat uninstall exited with code $($proc.ExitCode)"
-        throw "Vendor uninstall (setup.bat -1) failed with exit code $($proc.ExitCode)"
-    } else {
-        Write-Host "Vendor uninstall completed successfully." -ForegroundColor Green
+        Write-Warning "setup.bat uninstall exited with code $($proc.ExitCode); continuing cleanup."
     }
 } else {
-    Write-Host "No setup.bat found; skipping vendor uninstall." -ForegroundColor Yellow
+    # Fallback cleanup if install dir was already partially removed
+    if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
+        & sc.exe delete $serviceName | Out-Null
+    }
+    & schtasks /delete /tn $appName /f 2>$null | Out-Null
 }
 
 # ------------------------------
-# Remove installed files
+# 3. Remove Chocolatey CLI shim & shortcuts
+# ------------------------------
+if (Get-Command Uninstall-BinFile -ErrorAction SilentlyContinue) {
+    try { Uninstall-BinFile -Name 'labmango-agent' } catch { }
+}
+
+$shortcuts = @(
+    (Join-Path $Env:ProgramData "Microsoft\Windows\Start Menu\Programs\$appDisplayName.lnk"),
+    (Join-Path $Env:ProgramData "Microsoft\Windows\Start Menu\Programs\$appName.lnk"),
+    (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) "$appDisplayName.lnk"),
+    (Join-Path ([Environment]::GetFolderPath('Desktop')) "$appDisplayName.lnk"),
+    (Join-Path ([Environment]::GetFolderPath('Desktop')) "$appName.lnk")
+)
+if ($manifest) {
+    if ($manifest.startMenuLink) { $shortcuts += [string]$manifest.startMenuLink }
+    if ($manifest.desktopLink)   { $shortcuts += [string]$manifest.desktopLink }
+}
+foreach ($link in ($shortcuts | Where-Object { $_ } | Select-Object -Unique)) {
+    if (Test-Path $link) {
+        Write-Host "Removing shortcut: $link" -ForegroundColor Yellow
+        Remove-Item -Path $link -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# ------------------------------
+# 4. Remove exact Machine PATH entry
+# ------------------------------
+$machinePath = [Environment]::GetEnvironmentVariable('PATH', 'Machine')
+if ($machinePath) {
+    $normalizedTarget = $installPath.TrimEnd('\')
+    $parts = @($machinePath -split ';' | Where-Object {
+        $_ -and ($_.Trim() -ne '') -and ($_.TrimEnd('\') -ine $normalizedTarget)
+    })
+    $newPath = ($parts -join ';')
+    if ($newPath -ne $machinePath) {
+        Write-Host "Removing $installPath from Machine PATH..." -ForegroundColor Yellow
+        [Environment]::SetEnvironmentVariable('PATH', $newPath, 'Machine')
+    }
+}
+
+# ------------------------------
+# 5. Remove installed binaries & install manifest
 # ------------------------------
 if (Test-Path $installPath) {
     Write-Host "Removing install directory: $installPath" -ForegroundColor Yellow
-    Remove-Item $installPath -Recurse -Force
-} else {
-    Write-Warning "Install directory not found: $installPath"
+    Remove-Item -Path $installPath -Recurse -Force
 }
 
-Write-Host "$packageName uninstalled successfully." -ForegroundColor Green
-Write-Host "You may need to restart your terminal/session for PATH changes to apply." -ForegroundColor Yellow
+if (Test-Path $manifestPath) {
+    Remove-Item -Path $manifestPath -Force -ErrorAction SilentlyContinue
+}
 
-## OTHER POWERSHELL FUNCTIONS
-## https://docs.chocolatey.org/en-us/create/functions
-#Uninstall-ChocolateyZipPackage $packageName # Only necessary if you did not unpack to package directory - see https://docs.chocolatey.org/en-us/create/functions/uninstall-chocolateyzippackage
-#Uninstall-ChocolateyEnvironmentVariable - https://docs.chocolatey.org/en-us/create/functions/uninstall-chocolateyenvironmentvariable
-#Uninstall-BinFile # Only needed if you used Install-BinFile - see https://docs.chocolatey.org/en-us/create/functions/uninstall-binfile
-## Remove any shortcuts you added in the install script.
+# ------------------------------
+# 6. Agent state retention (preserve identity/outbox unless /PurgeState)
+# ------------------------------
+$agentStateDir = Join-Path $programDataDir 'agent'
+if ($purgeState -and (Test-Path $agentStateDir)) {
+    Write-Host "Purging agent state directory (/PurgeState): $agentStateDir" -ForegroundColor Yellow
+    Remove-Item -Path $agentStateDir -Recurse -Force
+} elseif (Test-Path $agentStateDir) {
+    Write-Host "Preserved enrolled agent identity & outbox at $agentStateDir (pass /PurgeState to remove)." -ForegroundColor DarkGray
+}
 
+Write-Host "$appDisplayName uninstalled successfully." -ForegroundColor Green

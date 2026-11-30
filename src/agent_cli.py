@@ -1,12 +1,17 @@
 """Lab Mango agent command line (docs/agent-platform/agent-cli.md in lab-mango).
 
     labmango-agent enroll --url <server-url> --agent-uid <uuid> [--grant <grant>] [--unattended]
+    labmango-agent run [--once] [--json-logs] [--log-level INFO]
+    labmango-agent service install [--start] | start | stop | restart | status [--json] | uninstall
     labmango-agent status [--json]
+    labmango-agent doctor [--json] [--offline]
     labmango-agent unenroll [--yes]
+    labmango-agent version [--json]
 
 Exit codes for ``enroll``: 0 enrolled, 2 invalid or expired grant, 3 key proof rejected,
 4 already enrolled / conflict, 5 backend unreachable, 1 anything else.
 ``status`` exits 0 only when a heartbeat to the backend succeeds right now.
+``doctor`` exits 0 when no checks fail (warnings are allowed).
 
 Runs without Qt. The packaged app forwards these sub-commands here from ``main.py``.
 """
@@ -17,6 +22,7 @@ import argparse
 import getpass
 import json
 import os
+import platform
 import sys
 from pathlib import Path
 from typing import Optional, Sequence
@@ -28,13 +34,26 @@ from src.core.agent_api import (  # noqa: E402
     AgentApiClient,
     AlreadyEnrolled,
     IdentityStore,
+    SessionLogOutbox,
     default_agent_home,
     enroll,
     errors,
     load_credentials,
 )
+from src.core.runtime import (  # noqa: E402
+    AgentRunner,
+    AlreadyRunningError,
+    RunnerConfig,
+    RuntimeStateStore,
+    ServiceError,
+    configure_agent_logging,
+    get_service_backend,
+    inspect_lock,
+    is_pid_alive,
+    run_diagnostics,
+)
 
-COMMANDS = ("enroll", "status", "unenroll")
+COMMANDS = ("enroll", "run", "service", "status", "doctor", "unenroll", "version")
 GRANT_ENV = "LABMANGO_AGENT_GRANT"
 
 EXIT_OK = 0
@@ -144,10 +163,116 @@ def _save_tls(store: IdentityStore, args: argparse.Namespace) -> None:
     store.save(replace(identity, extra=extra))
 
 
+def cmd_run(args: argparse.Namespace) -> int:
+    store = _store(args)
+    logger, _ = configure_agent_logging(
+        store.directory / "logs",
+        level=args.log_level,
+        json_logs=args.json_logs,
+        console=True,
+    )
+    config = RunnerConfig(
+        heartbeat_interval_s=max(5.0, float(args.heartbeat_interval)),
+        policy_interval_s=max(10.0, float(args.policy_interval)),
+        license_interval_s=max(60.0, float(args.license_interval)),
+        enable_license_checks=not args.no_licenses,
+        use_lock=not args.no_lock,
+        mode="daemon",
+        agent_version=_agent_version(),
+    )
+    runner = AgentRunner(store, config=config, logger=logger)
+    try:
+        if args.once:
+            summary = runner.run_once()
+            if args.json_logs:
+                print(
+                    json.dumps(
+                        {
+                            "enrolled": summary.enrolled,
+                            "heartbeat_ok": summary.heartbeat_ok,
+                            "session_logs_sent": summary.session_logs_sent,
+                            "policy_synced": summary.policy_synced,
+                            "license_checks_run": summary.license_checks_run,
+                            "clock_skew_seconds": summary.clock_skew_seconds,
+                            "error": summary.error,
+                        }
+                    )
+                )
+            return EXIT_OK if summary.heartbeat_ok else EXIT_ERROR
+        return runner.run_forever()
+    except AlreadyRunningError as error:
+        print(f"Runner start failed: {error}", file=sys.stderr)
+        return EXIT_CONFLICT
+
+
+def cmd_service(args: argparse.Namespace) -> int:
+    store = _store(args)
+    action = args.service_action
+    if action == "run-windows-service":
+        from src.core.runtime.windows_service import run_windows_service
+
+        try:
+            return run_windows_service(agent_home=store.directory, agent_version=_agent_version())
+        except Exception as error:
+            print(f"Windows service host failed: {error}", file=sys.stderr)
+            return EXIT_ERROR
+
+    backend = get_service_backend(
+        agent_home=store.directory,
+        service_name=getattr(args, "service_name", None),
+        user_scope=bool(getattr(args, "user", False)),
+        run_as_user=getattr(args, "run_as_user", None),
+    )
+    try:
+        if action == "install":
+            svc_status = backend.install(start=bool(args.start))
+            verb = "Installed and started" if args.start else "Installed"
+            print(f"{verb} service {svc_status.service_name} ({svc_status.platform}, state={svc_status.state}).")
+            return EXIT_OK
+        if action == "start":
+            svc_status = backend.start()
+            print(f"Started service {svc_status.service_name} (state={svc_status.state}).")
+            return EXIT_OK
+        if action == "stop":
+            svc_status = backend.stop()
+            print(f"Stopped service {svc_status.service_name} (state={svc_status.state}).")
+            return EXIT_OK
+        if action == "restart":
+            svc_status = backend.restart()
+            print(f"Restarted service {svc_status.service_name} (state={svc_status.state}).")
+            return EXIT_OK
+        if action == "uninstall":
+            svc_status = backend.uninstall()
+            print(f"Uninstalled service {svc_status.service_name} (state={svc_status.state}).")
+            return EXIT_OK
+        if action == "status":
+            svc_status = backend.status()
+            if getattr(args, "json", False):
+                print(json.dumps(svc_status.to_dict(), indent=2))
+            else:
+                for name, value in svc_status.to_dict().items():
+                    print(f"{name:14} {value}")
+            return EXIT_OK if svc_status.running else EXIT_ERROR
+    except ServiceError as error:
+        print(f"Service {action} failed: {error}", file=sys.stderr)
+        return EXIT_ERROR
+    return EXIT_ERROR
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     store = _store(args)
     identity, key = load_credentials(store)
+    locked, lock_meta = inspect_lock(store.directory / "runner.lock")
+    runtime_state = RuntimeStateStore(store.directory).load()
+    outbox_pending = SessionLogOutbox(store.directory / "session_log_outbox.json").count()
+    try:
+        svc_status = get_service_backend(agent_home=store.directory).status().to_dict()
+    except Exception:
+        svc_status = {"installed": False, "running": False, "state": "unknown"}
+
+    runner_active = locked or (lock_meta is not None and is_pid_alive(lock_meta.pid))
     report: dict = {
+        "version": _agent_version(),
         "enrolled": bool(identity and identity.is_enrolled),
         "state": identity.state if identity else "not_enrolled",
         "agent_uid": identity.agent_uid if identity else None,
@@ -156,22 +281,30 @@ def cmd_status(args: argparse.Namespace) -> int:
         "key_storage": identity.key_storage if identity else None,
         "key_available": key is not None,
         "agent_home": str(store.directory),
+        "outbox_pending": outbox_pending,
+        "service": svc_status,
+        "runner": {
+            "active": runner_active,
+            "pid": lock_meta.pid if lock_meta and runner_active else None,
+            "state": runtime_state.state if runtime_state else None,
+            "last_heartbeat_at": runtime_state.last_heartbeat_at if runtime_state else None,
+        },
         "heartbeat": None,
     }
     exit_code = EXIT_ERROR
     if identity and identity.is_enrolled and key is not None:
         verify = identity.extra.get("tls_verify", True)
-        client = AgentApiClient(identity.backend_url, identity=identity, key=key, verify=verify, timeout=10)
-        try:
-            beat = client.heartbeat()
-            report["heartbeat"] = {
-                "ok": True,
-                "status": beat.status,
-                "last_seen_at": beat.last_seen_at.isoformat() if beat.last_seen_at else None,
-            }
-            exit_code = EXIT_OK
-        except errors.AgentApiError as error:
-            report["heartbeat"] = {"ok": False, "error": str(error)}
+        with AgentApiClient(identity.backend_url, identity=identity, key=key, verify=verify, timeout=10) as client:
+            try:
+                beat = client.heartbeat()
+                report["heartbeat"] = {
+                    "ok": True,
+                    "status": beat.status,
+                    "last_seen_at": beat.last_seen_at.isoformat() if beat.last_seen_at else None,
+                }
+                exit_code = EXIT_OK
+            except errors.AgentApiError as error:
+                report["heartbeat"] = {"ok": False, "error": str(error)}
     if args.json:
         print(json.dumps(report, indent=2))
     else:
@@ -180,12 +313,42 @@ def cmd_status(args: argparse.Namespace) -> int:
     return exit_code
 
 
+def cmd_doctor(args: argparse.Namespace) -> int:
+    store = _store(args)
+    report = run_diagnostics(
+        store,
+        agent_version=_agent_version(),
+        offline=bool(args.offline),
+    )
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2))
+    else:
+        print(f"Lab Mango Agent Doctor  (v{report.agent_version})")
+        print(f"Agent home: {report.agent_home}")
+        print("-" * 72)
+        for check in report.checks:
+            badge = check.status.upper().ljust(4)
+            print(f"  [{badge}] {check.name:<14} {check.summary}")
+            if check.remediation:
+                print(f"         -> {check.remediation}")
+        print("-" * 72)
+        print(f"Overall: {report.overall.upper()}")
+    return EXIT_OK if report.ok else EXIT_ERROR
+
+
 def cmd_unenroll(args: argparse.Namespace) -> int:
     store = _store(args)
     identity = store.load()
     if identity is None:
         print("Not enrolled.")
         return EXIT_OK
+    locked, lock_meta = inspect_lock(store.directory / "runner.lock")
+    if locked:
+        pid_note = f" (pid={lock_meta.pid})" if lock_meta else ""
+        print(
+            f"Warning: an agent runner is currently running{pid_note}; stop or uninstall the service afterwards.",
+            file=sys.stderr,
+        )
     if not args.yes:
         if sys.stdin is None or not sys.stdin.isatty():
             print("Refusing to unenroll without --yes in a non-interactive session.", file=sys.stderr)
@@ -201,11 +364,30 @@ def cmd_unenroll(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_version(args: argparse.Namespace) -> int:
+    info = {
+        "version": _agent_version(),
+        "python": platform.python_version(),
+        "platform": sys.platform,
+        "arch": platform.machine(),
+        "agent_home": str(args.home or default_agent_home()),
+    }
+    if args.json:
+        print(json.dumps(info, indent=2))
+    else:
+        print(f"labmango-agent {info['version']} ({info['platform']}/{info['arch']}, Python {info['python']})")
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="labmango-agent", description="Lab Mango agent enrollment and status")
+    parser = argparse.ArgumentParser(
+        prog="labmango-agent",
+        description="Lab Mango agent enrollment, background runner, service control, and diagnostics",
+    )
     parser.add_argument("--home", help="agent state folder (default: machine-wide, or LABMANGO_AGENT_HOME)")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    # enroll
     p_enroll = sub.add_parser("enroll", help="enroll this computer with a one-time grant")
     p_enroll.add_argument(
         "--url",
@@ -222,13 +404,77 @@ def build_parser() -> argparse.ArgumentParser:
     p_enroll.add_argument("--no-fingerprint", action="store_true", help="do not send the hardware fingerprint")
     p_enroll.set_defaults(func=cmd_enroll)
 
-    p_status = sub.add_parser("status", help="show identity and send a heartbeat")
+    # run
+    p_run = sub.add_parser("run", help="run the headless agent daemon in the foreground")
+    p_run.add_argument("--once", action="store_true", help="run a single sync cycle and exit")
+    p_run.add_argument("--heartbeat-interval", type=float, default=60.0, help="heartbeat interval in seconds")
+    p_run.add_argument("--policy-interval", type=float, default=120.0, help="monitoring policy sync interval (s)")
+    p_run.add_argument("--license-interval", type=float, default=900.0, help="license check sync interval (s)")
+    p_run.add_argument("--no-licenses", action="store_true", help="disable license check execution")
+    p_run.add_argument("--json-logs", action="store_true", help="emit structured JSON log lines")
+    p_run.add_argument(
+        "--log-level",
+        default="INFO",
+        choices=("DEBUG", "INFO", "WARNING", "ERROR"),
+        help="log verbosity (default: INFO)",
+    )
+    p_run.add_argument("--no-lock", action="store_true", help="do not acquire the single-instance lockfile")
+    p_run.set_defaults(func=cmd_run)
+
+    # service
+    p_service = sub.add_parser("service", help="install and control the background OS service")
+    svc_sub = p_service.add_subparsers(dest="service_action", required=True)
+
+    p_svc_install = svc_sub.add_parser("install", help="register the agent as an OS service")
+    p_svc_install.add_argument("--start", action="store_true", help="start the service immediately after installing")
+    p_svc_install.add_argument(
+        "--user", action="store_true", help="install in user scope (systemd --user / LaunchAgent)"
+    )
+    p_svc_install.add_argument("--run-as-user", help="Linux systemd User= account for system-wide installs")
+    p_svc_install.add_argument("--service-name", help="override the default OS service name")
+    p_svc_install.set_defaults(func=cmd_service)
+
+    for action, help_text in (
+        ("start", "start the installed service"),
+        ("stop", "stop the running service"),
+        ("restart", "restart the installed service"),
+        ("uninstall", "stop and remove the installed service"),
+    ):
+        p_act = svc_sub.add_parser(action, help=help_text)
+        p_act.add_argument("--user", action="store_true", help="target user-scope service")
+        p_act.add_argument("--service-name", help="override the default OS service name")
+        p_act.set_defaults(func=cmd_service)
+
+    p_svc_status = svc_sub.add_parser("status", help="show OS service status")
+    p_svc_status.add_argument("--json", action="store_true")
+    p_svc_status.add_argument("--user", action="store_true", help="target user-scope service")
+    p_svc_status.add_argument("--service-name", help="override the default OS service name")
+    p_svc_status.set_defaults(func=cmd_service)
+
+    p_svc_win = svc_sub.add_parser("run-windows-service", help=argparse.SUPPRESS)
+    p_svc_win.set_defaults(func=cmd_service)
+
+    # status
+    p_status = sub.add_parser("status", help="show identity, service state, and send a live heartbeat")
     p_status.add_argument("--json", action="store_true")
     p_status.set_defaults(func=cmd_status)
 
+    # doctor
+    p_doctor = sub.add_parser("doctor", help="run preflight and runtime diagnostics")
+    p_doctor.add_argument("--json", action="store_true")
+    p_doctor.add_argument("--offline", action="store_true", help="skip network checks against the backend")
+    p_doctor.set_defaults(func=cmd_doctor)
+
+    # unenroll
     p_unenroll = sub.add_parser("unenroll", help="delete the local identity and key")
     p_unenroll.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     p_unenroll.set_defaults(func=cmd_unenroll)
+
+    # version
+    p_version = sub.add_parser("version", help="print agent version and runtime platform")
+    p_version.add_argument("--json", action="store_true")
+    p_version.set_defaults(func=cmd_version)
+
     return parser
 
 

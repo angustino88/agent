@@ -50,7 +50,7 @@ class TaskRunner(QObject):
         if self._running:
             self._timer.stop()
             self._running = False
-            self._executor.shutdown(wait=False)
+            self._executor.shutdown(wait=False, cancel_futures=True)
 
     def check_task_health(self):
         health_report = {}

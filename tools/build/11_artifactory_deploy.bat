@@ -121,27 +121,39 @@ echo =============================================================
 echo.
 
 set "INDEX_PATH="
-choice /C YN /M "Upload index.json to Artifactory?"
-if errorlevel 2 (
-    echo [INFO] Index upload skipped by user.
+if defined CI (
+    for %%f in ("%BUILD_DIR%\index.json") do set "INDEX_PATH=%%~f"
+) else if defined BATCH_NO_PAUSE (
+    for %%f in ("%BUILD_DIR%\index.json") do set "INDEX_PATH=%%~f"
 ) else (
-    for %%f in ("%BUILD_DIR%\index.json") do (
-        set "INDEX_PATH=%%~f"
+    choice /C YN /M "Upload index.json to Artifactory?"
+    if errorlevel 2 (
+        echo [INFO] Index upload skipped by user.
+    ) else (
+        for %%f in ("%BUILD_DIR%\index.json") do set "INDEX_PATH=%%~f"
     )
-    if not defined INDEX_PATH (
-        echo [INFO] No index.json found in "%BUILD_DIR%". Skipping index upload.
-    )
+)
+if not defined INDEX_PATH (
+    echo [INFO] No index.json selected for upload.
 )
 
 set "NUGET_UPLOAD_REPO="
 set "NUGET_UPLOAD_PATH="
 if defined NUGET_PATH (
-    choice /C YN /M "Upload NuGet package to Artifactory?"
-    if errorlevel 1 (
+    if defined CI (
+        set "NUGET_UPLOAD_REPO=%NUGET_REPO%"
+        set "NUGET_UPLOAD_PATH=%NUGET_PATH%"
+    ) else if defined BATCH_NO_PAUSE (
         set "NUGET_UPLOAD_REPO=%NUGET_REPO%"
         set "NUGET_UPLOAD_PATH=%NUGET_PATH%"
     ) else (
-        echo [INFO] NuGet package upload skipped by user.
+        choice /C YN /M "Upload NuGet package to Artifactory?"
+        if errorlevel 2 (
+            echo [INFO] NuGet package upload skipped by user.
+        ) else (
+            set "NUGET_UPLOAD_REPO=%NUGET_REPO%"
+            set "NUGET_UPLOAD_PATH=%NUGET_PATH%"
+        )
     )
 ) else (
     echo [INFO] No .nupkg found in "%BUILD_DIR%". Skipping NuGet upload.

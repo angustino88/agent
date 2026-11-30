@@ -1,0 +1,181 @@
+name: Release & NuGet Package
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      publish_nuget:
+        description: "Push .nupkg to configured NUGET_PUSH_URL feed (requires NUGET_PUSH_URL & NUGET_API_KEY secrets)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    name: Verify Version, Lint & Core Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.32"
+
+      - name: Read VersionConfig.APP_VERSION and validate git tag
+        id: version
+        run: |
+          VER=$(python3 -c "from prj.config.version.version_config import VersionConfig; print(VersionConfig.APP_VERSION)")
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "Detected VersionConfig.APP_VERSION=$VER"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" != "v${VER}" ]]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match VersionConfig.APP_VERSION (${VER})."
+            exit 1
+          fi
+
+      - name: Lint & format check
+        run: |
+          uv run --no-project --python 3.12 --with ruff==0.14.3 ruff check src/app src/core src/agent_cli.py src/main.py tests
+          uv run --no-project --python 3.12 --with ruff==0.14.3 ruff format --check src/core src/agent_cli.py tests
+
+      - name: Run core, runtime & packaging tests
+        run: |
+          uv run --no-project --python 3.12 \
+            --with pytest==8.4.2 \
+            --with cryptography==46.0.7 \
+            --with requests==2.33.1 \
+            --with keyring==25.6.0 \
+            pytest -q tests/agent_api tests/runtime tests/monitoring tests/licensing tests/packaging
+
+  build-and-pack:
+    name: Build Windows ZIP & Chocolatey NuGet (.nupkg)
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.32"
+
+      - name: Install workspace
+        run: uv sync --python 3.12 --all-packages --frozen
+
+      - name: Run full Windows test suite
+        run: uv run pytest -q
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+      - name: Prepare Ed25519 signing key (from secret or ephemeral CI test key)
+        shell: pwsh
+        env:
+          ED25519_PRIVATE_KEY_B64: ${{ secrets.ED25519_PRIVATE_KEY_B64 }}
+        run: |
+          $privPath = "prj\config\keys\ed25519_priv.pem"
+          if ($env:ED25519_PRIVATE_KEY_B64) {
+            [IO.File]::WriteAllBytes($privPath, [Convert]::FromBase64String($env:ED25519_PRIVATE_KEY_B64))
+            Write-Host "Loaded production Ed25519 signing key from secret."
+          } elseif ("${{ github.ref_type }}" -eq "tag") {
+            Write-Error "ED25519_PRIVATE_KEY_B64 secret is required for tagged releases."
+            exit 1
+          } else {
+            Write-Warning "No ED25519_PRIVATE_KEY_B64 secret configured; generating ephemeral key for non-release validation build."
+            uv run python -c "from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey; from cryptography.hazmat.primitives import serialization; k = Ed25519PrivateKey.generate(); open(r'prj\config\keys\ed25519_priv.pem','wb').write(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())); open(r'prj\config\keys\ed25519_pub.pem','wb').write(k.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))"
+          }
+
+      - name: Build PyInstaller package, ZIP, meta.json, index.json & SBOM
+        shell: pwsh
+        run: |
+          uv run python tools/build/scripts/build.py --rebuild
+
+      - name: Build Chocolatey NuGet package (.nupkg)
+        shell: pwsh
+        run: |
+          uv run python tools/build/scripts/build_nuget.py --pack-tool choco
+
+      - name: Smoke-test .nupkg install, CLI, doctor, and clean uninstall
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.verify.outputs.version }}"
+          $dist = (Resolve-Path "prj\build\app").Path
+          choco install labmango -y --source "$dist" --version "$ver" --params "'/Mode:None /NoDesktopShortcut /NoStartMenuShortcut'"
+          & "C:\Program Files\LabMango\LabMango.exe" version --json
+          & "C:\Program Files\LabMango\LabMango.exe" --home "$env:TEMP\labmango-ci-smoke" doctor --offline --json
+          if ($LASTEXITCODE -notin @(0, 1)) { throw "Unexpected doctor exit code: $LASTEXITCODE" }
+          choco uninstall labmango -y
+          if (Test-Path "C:\Program Files\LabMango") { throw "Install directory was not cleaned up by uninstall!" }
+
+      - name: Remove private key & compute SHA256SUMS.txt
+        if: always()
+        shell: pwsh
+        run: |
+          Remove-Item -Path "prj\config\keys\ed25519_priv.pem" -Force -ErrorAction SilentlyContinue
+          if (Test-Path "prj\build\app") {
+            $files = Get-ChildItem "prj\build\app" -File | Where-Object { $_.Extension -in '.zip', '.nupkg', '.json' }
+            $lines = foreach ($f in $files) {
+              $h = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$h  $($f.Name)"
+            }
+            $lines | Set-Content -Path "prj\build\app\SHA256SUMS.txt" -Encoding ASCII
+          }
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: labmango-release-${{ needs.verify.outputs.version }}
+          path: |
+            prj/build/app/*.zip
+            prj/build/app/*.nupkg
+            prj/build/app/meta.json
+            prj/build/app/index.json
+            prj/build/app/*-sbom.json
+            prj/build/app/SHA256SUMS.txt
+          retention-days: 30
+
+  publish:
+    name: Publish GitHub Release & Optional NuGet Feed
+    needs: [verify, build-and-pack]
+    if: github.ref_type == 'tag' || inputs.publish_nuget == true
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: labmango-release-${{ needs.verify.outputs.version }}
+          path: release-artifacts
+
+      - name: Create GitHub Release (on tag push)
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release create "$tag" release-artifacts\* `
+            --title "Lab Mango Agent $tag" `
+            --generate-notes
+
+      - name: Push .nupkg to NuGet / Artifactory feed (when secrets configured)
+        if: github.ref_type == 'tag' || inputs.publish_nuget == true
+        shell: pwsh
+        env:
+          NUGET_PUSH_URL: ${{ secrets.NUGET_PUSH_URL }}
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          if (-not $env:NUGET_PUSH_URL -or -not $env:NUGET_API_KEY) {
+            Write-Host "NUGET_PUSH_URL / NUGET_API_KEY not configured; skipping NuGet feed push."
+            exit 0
+          }
+          $pkg = Get-ChildItem "release-artifacts\*.nupkg" | Select-Object -First 1
+          if (-not $pkg) { throw "No .nupkg found to push." }
+          choco push "$($pkg.FullName)" --source "$env:NUGET_PUSH_URL" --api-key "$env:NUGET_API_KEY"

@@ -349,3 +349,43 @@ After a successful build the following files are created / updated in `prj/build
 
 > The `signature` field covers the JSON content (excluding the `signature`
 > key itself) and is verified by clients using `ed25519_pub.pem`.
+
+---
+
+## 10. `setup.bat`, Chocolatey/NuGet Packaging & Automated Release Workflow
+
+### 10.1 Generated `setup.bat` (`_internal\setup.bat`)
+
+During `build.py`, `BuildExtension.after()` renders `prj/config/builder/extension/setup.bat`
+into the bundle with CRLF line endings and strict placeholder verification:
+
+```cmd
+setup.bat install [--mode desktop|service|both] [--start] [--quiet]
+setup.bat uninstall [--quiet]      REM also accepts legacy `-1`
+```
+
+- **Desktop mode (default)**: registers a UTF-8 Task Scheduler task (`LogonTrigger`,
+  `ConsoleConnect`, `RemoteConnect`, hourly watchdog with `IgnoreNew`, `PT0S` unlimited
+  runtime, battery-safe) and a quoted machine-wide `HKLM\...\Run` entry (removing any legacy
+  `HKCU` entry).
+- **Service mode (`--mode service` / `--service`)**: installs the native `LabMangoAgent`
+  Windows Service with automatic SCM crash recovery (`LabMango.exe service install [--start]`).
+
+### 10.2 Chocolatey / NuGet Package (`labmango.<version>.nupkg`)
+
+`tools/build/scripts/build_nuget.py` validates the ZIP (`LabMango.exe` + `setup.bat`),
+injects the ZIP's SHA-256 into `chocolateyinstall.ps1` and `VERIFICATION.txt`, verifies zero
+unresolved placeholders across all templates, and packs via `choco pack` (or `--pack-tool python`).
+See [`prj/config/nuget/ReadMe.md`](../prj/config/nuget/ReadMe.md) for fleet install, upgrade,
+unattended enrollment, and uninstall commands.
+
+### 10.3 Automated Release Pipeline (`.github/workflows/release.yml`)
+
+Pushing a tag `v<major>.<minor>.<patch>` (matching `VersionConfig.APP_VERSION`) or triggering
+`workflow_dispatch`:
+1. Verifies tag ↔ version parity, ruff lint/format, and Qt-free + packaging tests on Linux.
+2. Runs the full Windows suite, builds the signed PyInstaller bundle + ZIP + SBOM + `.nupkg`,
+   and smoke-tests `choco install` → `LabMango.exe version` → `doctor --offline` → `choco uninstall`.
+3. Publishes `.zip`, `.nupkg`, `meta.json`, `-sbom.json`, and `SHA256SUMS.txt` to GitHub Releases
+   (and pushes `.nupkg` to `NUGET_PUSH_URL` when `NUGET_PUSH_URL` + `NUGET_API_KEY` secrets are set).
+

@@ -15,18 +15,27 @@ python setup_venv.py                 # uv sync --all-packages --frozen into .ven
 .venv\Scripts\python.exe src\main.py   # or run_app.bat
 ```
 
-## Enroll a computer
+## Enroll & run as a service
 
 An operator creates the agent in Lab Mango (computing equipment → Agent → Set up) and receives an
 agent UID and a one-time grant. On the computer, as the account that runs the agent:
 
 ```powershell
 LabMango.exe enroll --url https://<backend>/api/<dept> --agent-uid <uuid>   # prompts for the grant
+LabMango.exe service install --start                                        # Windows Service / systemd / launchd
 LabMango.exe status
+LabMango.exe doctor                                                         # preflight & clock-skew diagnostics
 ```
 
-From source use `python src\main.py enroll ...`. Exit codes, TLS options and unenrolling are
-described in [docs/agent-backend-integration.md](docs/agent-backend-integration.md).
+To run headlessly in the foreground (e.g. testing, containers, or CI):
+
+```powershell
+LabMango.exe run [--once] [--json-logs]
+```
+
+From source use `python src\main.py <command> ...` (or `python src/agent_cli.py <command> ...`).
+Exit codes, TLS options, service control (`start | stop | restart | status | uninstall`) and
+unenrolling are described in [docs/agent-backend-integration.md](docs/agent-backend-integration.md).
 
 ## Tests
 

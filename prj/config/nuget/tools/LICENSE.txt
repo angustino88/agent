@@ -1,11 +1,5 @@
-﻿
-Note: Include this file if including binaries you have the right to distribute.
-Otherwise delete. this file.
+{{APP_DISPLAY_NAME}} ({{PACKAGE_ID}})
+{{PACKAGE_COPYRIGHT}}
 
-===DELETE ABOVE THIS LINE AND THIS LINE===
-
-From: <insert applicable license url here>
-
-LICENSE
-
-<Insert License Here>
+Internal laboratory workstation agent distributed for authorized organizational use.
+All rights reserved by the repository owners.

@@ -107,13 +107,38 @@ class FileKeyStore:
         self._dir.mkdir(parents=True, exist_ok=True)
         if os.name == "posix":
             os.chmod(self._dir, 0o700)
-        atomic_write(self._path(agent_uid), b64url(key.private_bytes), private=True)
+        key_path = self._path(agent_uid)
+        atomic_write(key_path, b64url(key.private_bytes), private=True)
+        if os.name == "nt":
+            _restrict_windows_acl(self._dir)
+            _restrict_windows_acl(key_path)
 
     def delete(self, agent_uid: str) -> None:
         try:
             self._path(agent_uid).unlink()
         except FileNotFoundError:
             pass
+
+
+def _restrict_windows_acl(path: Path) -> None:
+    """Best-effort Windows ACL tightening: SYSTEM, Administrators, and current user only."""
+    import getpass
+    import subprocess
+
+    grants = ["*S-1-5-18:(F)", "*S-1-5-32-544:(F)"]  # SYSTEM, BUILTIN\Administrators
+    try:
+        user = getpass.getuser()
+        if user:
+            grants.append(f"{user}:(F)")
+    except Exception:
+        pass
+    cmd = ["icacls", str(path), "/inheritance:r"]
+    for grant in grants:
+        cmd.extend(["/grant:r", grant])
+    try:
+        subprocess.run(cmd, capture_output=True, timeout=10, check=False)
+    except OSError:
+        pass
 
 
 def default_key_store(fallback_dir: str | os.PathLike) -> KeyStore:

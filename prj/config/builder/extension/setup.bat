@@ -1,57 +1,272 @@
 @echo off
 setlocal enabledelayedexpansion
 
-REM set mode from the first argument passed to the script
-set mode=%1
+REM ============================================================================
+REM  {{APP_DISPLAY_NAME}} Machine Setup Script (v{{APP_VERSION}})
+REM
+REM  Usage:
+REM    setup.bat [install|uninstall|-1] [options]
+REM
+REM  Actions:
+REM    install              Configure auto-start / OS service (default)
+REM    uninstall, -1        Remove auto-start, scheduled task, and OS service
+REM
+REM  Options:
+REM    --mode <mode>        Startup mode: desktop (default) | service | both
+REM    --service            Shorthand for --mode service
+REM    --start              Start the Windows service after install
+REM    --quiet, --no-pause  Non-interactive mode (never pause on exit)
+REM    -h, --help           Show this usage text
+REM
+REM  Notes:
+REM    - Requires an elevated Administrator shell (HKLM, Task Scheduler, SCM).
+REM    - Preserves machine identity & outbox under %PROGRAMDATA%\{{APP_NAME}}\agent.
+REM ============================================================================
 
-REM define the application file name
-set app_name=APP_NAME
+set "APP_NAME={{APP_NAME}}"
+set "APP_DISPLAY_NAME={{APP_DISPLAY_NAME}}"
+set "APP_VERSION={{APP_VERSION}}"
+set "SERVICE_NAME={{SERVICE_NAME}}"
+set "TASK_NAME=%APP_NAME%"
+set "RUN_REG_HKLM=HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+set "RUN_REG_HKCU=HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
 
-REM resolve the app root directory one level above the bundle folder
-for %%I in ("%~dp0..") do set "app_root=%%~fI"
+set "ACTION=install"
+set "MODE=desktop"
+set "START_AFTER=0"
+set "QUIET=0"
+set "EXIT_CODE=0"
 
-REM define the task name
-set task_name=%app_name%
+if defined CI set "QUIET=1"
+if defined BATCH_NO_PAUSE set "QUIET=1"
 
-REM define the executable file path
-set exec_file=%app_root%\%app_name%.exe
+REM ---- Parse CLI arguments ---------------------------------------------------
+:parse_args
+if "%~1"=="" goto :args_done
+set "ARG=%~1"
+if /I "%ARG%"=="-h" goto :show_help
+if /I "%ARG%"=="--help" goto :show_help
+if /I "%ARG%"=="install" (
+    set "ACTION=install"
+    shift
+    goto :parse_args
+)
+if /I "%ARG%"=="uninstall" (
+    set "ACTION=uninstall"
+    shift
+    goto :parse_args
+)
+if "%ARG%"=="-1" (
+    set "ACTION=uninstall"
+    shift
+    goto :parse_args
+)
+if /I "%ARG%"=="--service" (
+    set "MODE=service"
+    shift
+    goto :parse_args
+)
+if /I "%ARG%"=="--mode" (
+    if "%~2"=="" (
+        echo [ERROR] --mode requires a value: desktop, service, or both.
+        set "EXIT_CODE=2"
+        goto :finish
+    )
+    set "MODE=%~2"
+    shift
+    shift
+    goto :parse_args
+)
+if /I "%ARG%"=="--start" (
+    set "START_AFTER=1"
+    shift
+    goto :parse_args
+)
+if /I "%ARG%"=="--quiet" (
+    set "QUIET=1"
+    shift
+    goto :parse_args
+)
+if /I "%ARG%"=="--no-pause" (
+    set "QUIET=1"
+    shift
+    goto :parse_args
+)
+echo [ERROR] Unknown argument: %ARG%
+set "EXIT_CODE=2"
+goto :finish
 
-rem define the output XML file path in the bundle directory
-set "xml_file=%~dp0schtasks.xml"
+:args_done
 
-REM write XML content to the file
+if /I not "%MODE%"=="desktop" if /I not "%MODE%"=="service" if /I not "%MODE%"=="both" (
+    echo [ERROR] Invalid --mode "%MODE%". Expected: desktop, service, or both.
+    set "EXIT_CODE=2"
+    goto :finish
+)
+
+REM ---- Resolve executable path (supports _internal\setup.bat or root setup.bat)
+set "APP_ROOT="
+set "EXEC_FILE="
+for %%I in ("%~dp0..") do set "PARENT_DIR=%%~fI"
+for %%I in ("%~dp0.") do set "SCRIPT_DIR=%%~fI"
+
+if exist "%PARENT_DIR%\%APP_NAME%.exe" (
+    set "APP_ROOT=%PARENT_DIR%"
+    set "EXEC_FILE=%PARENT_DIR%\%APP_NAME%.exe"
+) else if exist "%SCRIPT_DIR%\%APP_NAME%.exe" (
+    set "APP_ROOT=%SCRIPT_DIR%"
+    set "EXEC_FILE=%SCRIPT_DIR%\%APP_NAME%.exe"
+) else (
+    set "APP_ROOT=%PARENT_DIR%"
+    set "EXEC_FILE=%PARENT_DIR%\%APP_NAME%.exe"
+)
+
+REM ---- Require elevation -----------------------------------------------------
+net session >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] Administrator privileges are required to run %APP_DISPLAY_NAME% setup.
+    echo         Right-click and select "Run as administrator", or run from an elevated prompt.
+    set "EXIT_CODE=5"
+    goto :finish
+)
+
+if /I "%ACTION%"=="uninstall" goto :do_uninstall
+
+REM ============================================================================
+REM  INSTALL
+REM ============================================================================
+echo [INFO] Configuring %APP_DISPLAY_NAME% v%APP_VERSION% (action=install, mode=%MODE%)
+echo [INFO] Executable: %EXEC_FILE%
+
+if not exist "%EXEC_FILE%" (
+    echo [ERROR] Executable not found: %EXEC_FILE%
+    set "EXIT_CODE=1"
+    goto :finish
+)
+
+if /I "%MODE%"=="desktop" call :install_desktop
+if errorlevel 1 ( set "EXIT_CODE=1" & goto :finish )
+
+if /I "%MODE%"=="service" call :install_service
+if errorlevel 1 ( set "EXIT_CODE=1" & goto :finish )
+
+if /I "%MODE%"=="both" (
+    call :install_desktop
+    if errorlevel 1 ( set "EXIT_CODE=1" & goto :finish )
+    call :install_service
+    if errorlevel 1 ( set "EXIT_CODE=1" & goto :finish )
+)
+
+echo [OK] %APP_DISPLAY_NAME% setup completed successfully.
+goto :finish
+
+REM ============================================================================
+REM  UNINSTALL (idempotent)
+REM ============================================================================
+:do_uninstall
+echo [INFO] Removing %APP_DISPLAY_NAME% startup configuration (action=uninstall)
+
+REM 1. Stop and uninstall Windows Service if present
+sc.exe query "%SERVICE_NAME%" >nul 2>&1
+if not errorlevel 1 (
+    echo [INFO] Stopping and removing Windows Service "%SERVICE_NAME%"...
+    if exist "%EXEC_FILE%" (
+        "%EXEC_FILE%" service uninstall
+    ) else (
+        sc.exe stop "%SERVICE_NAME%" >nul 2>&1
+        sc.exe delete "%SERVICE_NAME%" >nul 2>&1
+    )
+) else (
+    echo [INFO] Windows Service "%SERVICE_NAME%" not installed; skipping.
+)
+
+REM 2. Stop running desktop agent instances cleanly before cleanup
+tasklist /FI "IMAGENAME eq %APP_NAME%.exe" 2>nul | find /I "%APP_NAME%.exe" >nul
+if not errorlevel 1 (
+    echo [INFO] Stopping running %APP_NAME%.exe process...
+    taskkill /IM "%APP_NAME%.exe" /T /F >nul 2>&1
+)
+
+REM 3. Remove scheduled task if present
+schtasks /query /tn "%TASK_NAME%" >nul 2>&1
+if not errorlevel 1 (
+    echo [INFO] Deleting Task Scheduler entry "%TASK_NAME%"...
+    schtasks /delete /tn "%TASK_NAME%" /f >nul 2>&1
+    if errorlevel 1 (
+        echo [WARN] Could not delete scheduled task "%TASK_NAME%".
+    )
+) else (
+    echo [INFO] Task Scheduler entry "%TASK_NAME%" not found; skipping.
+)
+
+REM 4. Remove machine-wide and legacy per-user Run registry entries
+reg query "%RUN_REG_HKLM%" /v "%TASK_NAME%" >nul 2>&1
+if not errorlevel 1 (
+    echo [INFO] Removing HKLM startup entry "%TASK_NAME%"...
+    reg delete "%RUN_REG_HKLM%" /v "%TASK_NAME%" /f >nul 2>&1
+)
+
+reg query "%RUN_REG_HKCU%" /v "%TASK_NAME%" >nul 2>&1
+if not errorlevel 1 (
+    echo [INFO] Removing legacy HKCU startup entry "%TASK_NAME%"...
+    reg delete "%RUN_REG_HKCU%" /v "%TASK_NAME%" /f >nul 2>&1
+)
+
+echo [OK] %APP_DISPLAY_NAME% startup configuration removed.
+goto :finish
+
+REM ============================================================================
+REM  SUBROUTINES
+REM ============================================================================
+:install_desktop
+set "XML_FILE=%TEMP%\%APP_NAME%_task_%RANDOM%_%RANDOM%.xml"
+echo [INFO] Writing Task Scheduler definition to temporary XML...
+
 (
-echo ^<?xml version="1.0" encoding="UTF-16"?^>
+echo ^<?xml version="1.0" encoding="UTF-8"?^>
 echo ^<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"^>
+echo   ^<RegistrationInfo^>
+echo     ^<Description^>%APP_DISPLAY_NAME% desktop agent auto-start and hourly watchdog^</Description^>
+echo   ^</RegistrationInfo^>
 echo   ^<Triggers^>
+echo     ^<LogonTrigger^>
+echo       ^<Enabled^>true^</Enabled^>
+echo     ^</LogonTrigger^>
+echo     ^<SessionStateChangeTrigger^>
+echo       ^<Enabled^>true^</Enabled^>
+echo       ^<StateChange^>ConsoleConnect^</StateChange^>
+echo     ^</SessionStateChangeTrigger^>
 echo     ^<SessionStateChangeTrigger^>
 echo       ^<Enabled^>true^</Enabled^>
 echo       ^<StateChange^>RemoteConnect^</StateChange^>
 echo     ^</SessionStateChangeTrigger^>
-echo     ^<BootTrigger^>
-echo       ^<Enabled^>true^</Enabled^>
-echo     ^</BootTrigger^>
 echo     ^<CalendarTrigger^>
 echo       ^<Repetition^>
 echo         ^<Interval^>PT1H^</Interval^>
 echo         ^<StopAtDurationEnd^>false^</StopAtDurationEnd^>
 echo       ^</Repetition^>
-echo       ^<StartBoundary^>2024-01-01T00:00:00^</StartBoundary^>
+echo       ^<StartBoundary^>2025-01-01T00:00:00^</StartBoundary^>
 echo       ^<Enabled^>true^</Enabled^>
 echo       ^<ScheduleByDay^>
 echo         ^<DaysInterval^>1^</DaysInterval^>
 echo       ^</ScheduleByDay^>
 echo     ^</CalendarTrigger^>
 echo   ^</Triggers^>
+echo   ^<Principals^>
+echo     ^<Principal id="Author"^>
+echo       ^<GroupId^>BUILTIN\Users^</GroupId^>
+echo       ^<RunLevel^>HighestAvailable^</RunLevel^>
+echo     ^</Principal^>
+echo   ^</Principals^>
 echo   ^<Settings^>
-echo     ^<MultipleInstancesPolicy^>Parallel^</MultipleInstancesPolicy^>
-echo     ^<DisallowStartIfOnBatteries^>true^</DisallowStartIfOnBatteries^>
-echo     ^<StopIfGoingOnBatteries^>true^</StopIfGoingOnBatteries^>
+echo     ^<MultipleInstancesPolicy^>IgnoreNew^</MultipleInstancesPolicy^>
+echo     ^<DisallowStartIfOnBatteries^>false^</DisallowStartIfOnBatteries^>
+echo     ^<StopIfGoingOnBatteries^>false^</StopIfGoingOnBatteries^>
 echo     ^<AllowHardTerminate^>true^</AllowHardTerminate^>
-echo     ^<StartWhenAvailable^>false^</StartWhenAvailable^>
+echo     ^<StartWhenAvailable^>true^</StartWhenAvailable^>
 echo     ^<RunOnlyIfNetworkAvailable^>false^</RunOnlyIfNetworkAvailable^>
 echo     ^<IdleSettings^>
-echo       ^<StopOnIdleEnd^>true^</StopOnIdleEnd^>
+echo       ^<StopOnIdleEnd^>false^</StopOnIdleEnd^>
 echo       ^<RestartOnIdle^>false^</RestartOnIdle^>
 echo     ^</IdleSettings^>
 echo     ^<AllowStartOnDemand^>true^</AllowStartOnDemand^>
@@ -59,41 +274,73 @@ echo     ^<Enabled^>true^</Enabled^>
 echo     ^<Hidden^>false^</Hidden^>
 echo     ^<RunOnlyIfIdle^>false^</RunOnlyIfIdle^>
 echo     ^<WakeToRun^>false^</WakeToRun^>
-echo     ^<ExecutionTimeLimit^>PT72H^</ExecutionTimeLimit^>
+echo     ^<ExecutionTimeLimit^>PT0S^</ExecutionTimeLimit^>
 echo     ^<Priority^>7^</Priority^>
+echo     ^<RestartOnFailure^>
+echo       ^<Interval^>PT1M^</Interval^>
+echo       ^<Count^>3^</Count^>
+echo     ^</RestartOnFailure^>
 echo   ^</Settings^>
-echo     ^<Principals^>
-echo       ^<Principal id="Author"^>
-echo         ^<GroupId^>Users^</GroupId^>
-echo         ^<RunLevel^>HighestAvailable^</RunLevel^>
-echo       ^</Principal^>
-echo      ^</Principals^>
 echo   ^<Actions Context="Author"^>
 echo     ^<Exec^>
-echo       ^<Command^>%exec_file%^</Command^>
-echo       ^<WorkingDirectory^>%app_root%^</WorkingDirectory^>
+echo       ^<Command^>"%EXEC_FILE%"^</Command^>
+echo       ^<WorkingDirectory^>%APP_ROOT%^</WorkingDirectory^>
 echo     ^</Exec^>
 echo   ^</Actions^>
 echo ^</Task^>
-) > "%xml_file%"
+) > "%XML_FILE%"
 
-if !mode! neq -1 (
-    echo Creating task in Task Scheduler
-    schtasks /query /tn %task_name% >NUL 2>&1
-    if %errorlevel% equ 0 schtasks /delete /tn %task_name% /f >NUL 2>&1
-    schtasks /create /tn %task_name% /xml "%xml_file%"
-
-    echo Creating task in Windows Registry
-    rem Trigger at startup in task scheduler not working. Add the executable file to registry below for startup.
-    reg add "HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" /v %task_name% /t REG_SZ /d %exec_file% /f
-
-) else (
-    echo Deleting task in Task Scheduler
-    schtasks /query /tn %task_name% >NUL 2>&1
-    if %errorlevel% equ 0 schtasks /delete /tn %task_name% /f
-
-    echo Deleting task in Windows Registry
-    reg delete "HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" /v %task_name% /f
+if not exist "%XML_FILE%" (
+    echo [ERROR] Failed to write temporary Task Scheduler XML: %XML_FILE%
+    exit /b 1
 )
 
-pause
+echo [INFO] Registering Task Scheduler entry "%TASK_NAME%"...
+schtasks /create /tn "%TASK_NAME%" /xml "%XML_FILE%" /f
+set "TASK_RC=!errorlevel!"
+del /f /q "%XML_FILE%" >nul 2>&1
+
+if !TASK_RC! neq 0 (
+    echo [ERROR] schtasks /create failed with exit code !TASK_RC!.
+    exit /b !TASK_RC!
+)
+
+echo [INFO] Registering machine-wide HKLM Run startup entry...
+reg add "%RUN_REG_HKLM%" /v "%TASK_NAME%" /t REG_SZ /d "\"%EXEC_FILE%\"" /f >nul
+if errorlevel 1 (
+    echo [ERROR] Failed to write HKLM Run registry entry.
+    exit /b 1
+)
+
+REM Clean up legacy per-user HKCU entry if present from older versions
+reg query "%RUN_REG_HKCU%" /v "%TASK_NAME%" >nul 2>&1
+if not errorlevel 1 (
+    reg delete "%RUN_REG_HKCU%" /v "%TASK_NAME%" /f >nul 2>&1
+)
+
+exit /b 0
+
+:install_service
+echo [INFO] Installing Windows Service "%SERVICE_NAME%"...
+if "%START_AFTER%"=="1" (
+    "%EXEC_FILE%" service install --service-name "%SERVICE_NAME%" --start
+) else (
+    "%EXEC_FILE%" service install --service-name "%SERVICE_NAME%"
+)
+if errorlevel 1 (
+    echo [ERROR] Windows Service installation failed.
+    exit /b 1
+)
+exit /b 0
+
+:show_help
+echo.
+echo %APP_DISPLAY_NAME% Setup (v%APP_VERSION%)
+echo Usage: setup.bat [install^|uninstall^|-1] [--mode desktop^|service^|both] [--service] [--start] [--quiet]
+echo.
+set "EXIT_CODE=0"
+goto :finish
+
+:finish
+if "%QUIET%"=="0" pause
+exit /b %EXIT_CODE%
