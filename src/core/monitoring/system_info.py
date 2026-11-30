@@ -14,6 +14,7 @@ import ipaddress
 import json
 import os
 import platform
+import shutil
 import socket
 import subprocess
 import threading
@@ -23,10 +24,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-import psutil
-
 from ..agent_api import errors
 from ..agent_api.client import AgentApiClient
+
+try:
+    import psutil  # type: ignore[import-not-found]
+except ImportError:
+    psutil = None
 
 try:
     import wmi  # type: ignore[import-not-found]
@@ -161,38 +165,51 @@ def detect_primary_ipv4(backend_url: str = "") -> Optional[str]:
     ip = _probe_udp_source_ip("8.8.8.8", 80)
     if ip:
         return ip
-    try:
-        stats = psutil.net_if_stats()
-        for iface, addrs in psutil.net_if_addrs().items():
-            if iface in stats and not stats[iface].isup:
-                continue
-            for entry in addrs:
-                if entry.family == socket.AF_INET and _is_usable_ipv4(entry.address):
-                    return entry.address
-    except Exception:
-        pass
+    if psutil is not None:
+        try:
+            stats = psutil.net_if_stats()
+            for iface, addrs in psutil.net_if_addrs().items():
+                if iface in stats and not stats[iface].isup:
+                    continue
+                for entry in addrs:
+                    if entry.family == socket.AF_INET and _is_usable_ipv4(entry.address):
+                        return entry.address
+        except Exception:
+            pass
     return None
 
 
 def detect_primary_mac(ipv4: Optional[str] = None) -> Optional[str]:
     """Return the MAC address of the interface holding ``ipv4``, else the first active link interface."""
-    try:
-        if_addrs = psutil.net_if_addrs()
-        stats = psutil.net_if_stats()
-    except Exception:
-        return None
-    if ipv4:
+    if psutil is not None:
+        try:
+            if_addrs = psutil.net_if_addrs()
+            stats = psutil.net_if_stats()
+        except Exception:
+            return None
+        if ipv4:
+            for iface, addrs in if_addrs.items():
+                if any(a.family == socket.AF_INET and a.address == ipv4 for a in addrs):
+                    for entry in addrs:
+                        if entry.family == psutil.AF_LINK and entry.address and entry.address != "00:00:00:00:00:00":
+                            return entry.address.replace("-", ":").upper()[:64]
         for iface, addrs in if_addrs.items():
-            if any(a.family == socket.AF_INET and a.address == ipv4 for a in addrs):
-                for entry in addrs:
-                    if entry.family == psutil.AF_LINK and entry.address and entry.address != "00:00:00:00:00:00":
-                        return entry.address.replace("-", ":").upper()[:64]
-    for iface, addrs in if_addrs.items():
-        if iface in stats and not stats[iface].isup:
-            continue
-        for entry in addrs:
-            if entry.family == psutil.AF_LINK and entry.address and entry.address != "00:00:00:00:00:00":
-                return entry.address.replace("-", ":").upper()[:64]
+            if iface in stats and not stats[iface].isup:
+                continue
+            for entry in addrs:
+                if entry.family == psutil.AF_LINK and entry.address and entry.address != "00:00:00:00:00:00":
+                    return entry.address.replace("-", ":").upper()[:64]
+        return None
+
+    # Stdlib fallback on Linux sysfs when psutil is not installed
+    net_dir = Path("/sys/class/net")
+    if net_dir.is_dir():
+        for iface_dir in sorted(net_dir.iterdir()):
+            if iface_dir.name == "lo":
+                continue
+            addr = _read_text(iface_dir / "address")
+            if addr and addr != "00:00:00:00:00:00":
+                return addr.replace("-", ":").upper()[:64]
     return None
 
 
@@ -235,7 +252,34 @@ def _wmi_bytes_to_mb(raw: Any) -> Optional[int]:
     return max(1, val // (1024 * 1024))
 
 
+def _linux_meminfo() -> dict[str, Any]:
+    text = _read_text("/proc/meminfo")
+    if not text:
+        return {"capacity_gb": 0.0, "available_gb": 0.0, "used_gb": 0.0, "percent": 0.0}
+    values_kb: dict[str, int] = {}
+    for line in text.splitlines():
+        if ":" not in line:
+            continue
+        key, rest = line.split(":", 1)
+        parts = rest.strip().split()
+        if parts and parts[0].isdigit():
+            values_kb[key.strip()] = int(parts[0])
+    total_kb = values_kb.get("MemTotal", 0)
+    avail_kb = values_kb.get("MemAvailable", values_kb.get("MemFree", 0))
+    used_kb = max(0, total_kb - avail_kb)
+    gib = 1024**2  # KiB -> GiB
+    pct = round((used_kb / total_kb) * 100.0, 2) if total_kb > 0 else 0.0
+    return {
+        "capacity_gb": round(total_kb / gib, 2),
+        "available_gb": round(avail_kb / gib, 2),
+        "used_gb": round(used_kb / gib, 2),
+        "percent": pct,
+    }
+
+
 def collect_memory_info() -> dict[str, Any]:
+    if psutil is None:
+        return _linux_meminfo()
     memory = psutil.virtual_memory()
     return {
         "capacity_gb": round(memory.total / (1024**3), 2),
@@ -247,6 +291,25 @@ def collect_memory_info() -> dict[str, Any]:
 
 def collect_disk_usage() -> list[dict[str, Any]]:
     disks: list[dict[str, Any]] = []
+    if psutil is None:
+        mount = "/" if os.name != "nt" else os.environ.get("SystemDrive", "C:") + "\\"
+        try:
+            usage = shutil.disk_usage(mount)
+        except OSError:
+            return disks
+        if usage.total > 0:
+            pct = round((usage.used / usage.total) * 100.0, 2)
+            disks.append(
+                {
+                    "name": mount.rstrip("\\") or "/",
+                    "mountpoint": mount,
+                    "capacity_gb": round(usage.total / (1024**3), 2),
+                    "used_gb": round(usage.used / (1024**3), 2),
+                    "free_gb": round(usage.free / (1024**3), 2),
+                    "percent": pct,
+                }
+            )
+        return disks
     for part in psutil.disk_partitions(all=False):
         if part.fstype in ("squashfs", "tmpfs", "devtmpfs"):
             continue
@@ -286,6 +349,8 @@ def collect_network_info(*, backend_url: str = "") -> dict[str, Any]:
 
 
 def collect_battery_info() -> Optional[dict[str, Any]]:
+    if psutil is None:
+        return None
     try:
         battery = psutil.sensors_battery()
     except Exception:
@@ -325,10 +390,12 @@ def collect_system_info(
     network = collect_network_info(backend_url=backend_url)
     ip_address = network["ip_address"]
     mac_address = network["mac_address"]
-    try:
-        boot_time = datetime.fromtimestamp(psutil.boot_time()).strftime("%Y-%m-%d %H:%M:%S")
-    except Exception:
-        boot_time = None
+    boot_time: Optional[str] = None
+    if psutil is not None:
+        try:
+            boot_time = datetime.fromtimestamp(psutil.boot_time()).strftime("%Y-%m-%d %H:%M:%S")
+        except Exception:
+            boot_time = None
 
     memory = collect_memory_info()
     battery = collect_battery_info()
@@ -394,11 +461,15 @@ def collect_system_info(
 
     os_rel = _parse_os_release()
     os_name = os_rel.get("PRETTY_NAME") or f"{platform.system()} {platform.release()}"
-    try:
-        cpu_freq = psutil.cpu_freq()
-    except Exception:
-        cpu_freq = None
+    cpu_freq = None
+    if psutil is not None:
+        try:
+            cpu_freq = psutil.cpu_freq()
+        except Exception:
+            cpu_freq = None
     dmi = Path("/sys/class/dmi/id")
+    logical_cores = psutil.cpu_count(logical=True) if psutil is not None else os.cpu_count()
+    physical_cores = psutil.cpu_count(logical=False) if psutil is not None else logical_cores
     return {
         "os_name": _safe_str(os_name, 255),
         "os_version": _safe_str(os_rel.get("VERSION_ID") or platform.release(), 128),
@@ -416,8 +487,8 @@ def collect_system_info(
         "system_sku": _safe_str(_read_text(dmi / "product_sku"), 128),
         "processor_name": _safe_str(_linux_cpu_model(), 255),
         "processor_speed_mhz": _safe_int(cpu_freq.max or cpu_freq.current, min_value=0) if cpu_freq else None,
-        "processor_cores": _safe_int(psutil.cpu_count(logical=False), min_value=0),
-        "processor_logical": _safe_int(psutil.cpu_count(logical=True), min_value=0),
+        "processor_cores": _safe_int(physical_cores, min_value=0),
+        "processor_logical": _safe_int(logical_cores, min_value=0),
         "bios_version": _safe_str(_read_text(dmi / "bios_version"), 128),
         "bios_release_date": _safe_str(_read_text(dmi / "bios_date"), 64),
         "baseboard_manufacturer": _safe_str(_read_text(dmi / "board_vendor"), 255),
