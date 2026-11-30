@@ -120,9 +120,7 @@ class Signal:
                 if result is not None:
                     try:
                         if asyncio.iscoroutine(result):
-                            loop = asyncio.get_event_loop()
-                            if loop.is_running():
-                                loop.create_task(result)
+                            asyncio.get_running_loop().create_task(result)
                     except RuntimeError:
                         pass
             except Exception as exc:
