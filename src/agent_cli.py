@@ -174,8 +174,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     config = RunnerConfig(
         heartbeat_interval_s=max(5.0, float(args.heartbeat_interval)),
         policy_interval_s=max(10.0, float(args.policy_interval)),
+        state_interval_s=max(30.0, float(args.state_interval)),
         license_interval_s=max(60.0, float(args.license_interval)),
         enable_license_checks=not args.no_licenses,
+        enable_state_reporting=not args.no_state,
+        enable_device_observations=not args.no_devices,
+        enable_activity_reporting=not args.no_activity,
         use_lock=not args.no_lock,
         mode="daemon",
         agent_version=_agent_version(),
@@ -192,6 +196,9 @@ def cmd_run(args: argparse.Namespace) -> int:
                             "heartbeat_ok": summary.heartbeat_ok,
                             "session_logs_sent": summary.session_logs_sent,
                             "policy_synced": summary.policy_synced,
+                            "state_reported": summary.state_reported,
+                            "devices_reported": summary.devices_reported,
+                            "activity_reported": summary.activity_reported,
                             "license_checks_run": summary.license_checks_run,
                             "clock_skew_seconds": summary.clock_skew_seconds,
                             "error": summary.error,
@@ -296,7 +303,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         verify = identity.extra.get("tls_verify", True)
         with AgentApiClient(identity.backend_url, identity=identity, key=key, verify=verify, timeout=10) as client:
             try:
-                beat = client.heartbeat()
+                beat = client.heartbeat(agent_version=_agent_version())
                 report["heartbeat"] = {
                     "ok": True,
                     "status": beat.status,
@@ -409,8 +416,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--once", action="store_true", help="run a single sync cycle and exit")
     p_run.add_argument("--heartbeat-interval", type=float, default=60.0, help="heartbeat interval in seconds")
     p_run.add_argument("--policy-interval", type=float, default=120.0, help="monitoring policy sync interval (s)")
+    p_run.add_argument("--state-interval", type=float, default=300.0, help="equipment state sync interval (s)")
     p_run.add_argument("--license-interval", type=float, default=900.0, help="license check sync interval (s)")
     p_run.add_argument("--no-licenses", action="store_true", help="disable license check execution")
+    p_run.add_argument("--no-state", action="store_true", help="disable equipment state reporting")
+    p_run.add_argument("--no-devices", action="store_true", help="disable PnP/USB device observation reporting")
+    p_run.add_argument("--no-activity", action="store_true", help="disable headless activity reporting")
     p_run.add_argument("--json-logs", action="store_true", help="emit structured JSON log lines")
     p_run.add_argument(
         "--log-level",

@@ -1,7 +1,8 @@
-"""Measures each user's folder on the shared drive and writes a local quota report.
+"""Measures each user's folder on the shared drive, writes a local quota report, and uploads to the backend.
 
 Layout under the sharing root: ``users/<username>/`` (measured) and ``.system/quota/quota_report.json``
-(written). The backend has no storage-quota route for agents, so nothing is sent.
+(written). When enrolled with a backend advertising ``storage_quotas``, also sends measurements to
+``POST /agent/storage-quotas``.
 """
 
 from __future__ import annotations
@@ -9,8 +10,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from datetime import datetime
-from typing import Dict, Optional
+from datetime import datetime, timezone
+from typing import Any, Dict, Optional
 
 from PySide6.QtCore import QObject, Signal
 
@@ -28,11 +29,13 @@ class StorageQuotaMonitor(QObject):
         usage_file: str,
         default_quota_gb: float = 15.0,
         user_quotas_gb: Optional[Dict[str, float]] = None,
+        backend_model: Any = None,
     ):
         super().__init__()
         self._usage_file = usage_file
         self._default_quota_gb = default_quota_gb
         self._user_quotas_gb = dict(user_quotas_gb or {})
+        self._backend_model = backend_model
         self.set_sharing_root_dir(sharing_root_dir)
 
     def set_sharing_root_dir(self, sharing_root_dir: str) -> None:
@@ -51,10 +54,25 @@ class StorageQuotaMonitor(QObject):
     def run(self) -> None:
         try:
             usage = self._measure()
+            measured_at = datetime.now(timezone.utc)
             self._write_json(self._usage_file, {u: {"used": gb, "quota": self.quota_for(u)} for u, gb in usage.items()})
             self._write_report(usage)
+            self._upload(usage, measured_at)
         except Exception as e:
             self.exception.emit(e)
+
+    def _upload(self, usage: Dict[str, float], measured_at: datetime) -> None:
+        if self._backend_model is None or not usage:
+            return
+        measurements = [
+            {
+                "account_identifier": username,
+                "used_gibibytes": f"{max(0.0, float(used_gb)):.3f}",
+                "quota_gibibytes": f"{max(0.0, float(self.quota_for(username))):.3f}",
+            }
+            for username, used_gb in sorted(usage.items())
+        ]
+        self._backend_model.report_storage_quotas(measured_at, measurements)
 
     # ------------------------------------------------------------------ internals
 

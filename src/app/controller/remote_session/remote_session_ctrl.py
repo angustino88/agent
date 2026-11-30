@@ -194,6 +194,16 @@ class RemoteSessionCtrl(BaseController):
             return
         threading.Thread(target=self._backend_model.flush_session_logs, daemon=True).start()
 
+    def teardown(self) -> None:
+        """Finalize and queue any active session before exiting."""
+        try:
+            if self._session is not None:
+                self.end_session()
+        except Exception as e:
+            if hasattr(self, "_logger") and self._logger is not None:
+                self._logger.warning(f"[RemoteSession] Shutdown session finalization failed: {e}")
+        super().teardown()
+
     @task(schedule=TaskScheduleConfig.SESSION_TIMER, heavy=True)
     def run_session_timer(self):
         self._timer.run()

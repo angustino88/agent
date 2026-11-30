@@ -131,3 +131,140 @@ class SessionLogOutbox:
                 self._remove(key)
                 sent += 1
             return sent
+
+
+class LicenseReportOutbox:
+    """Durable on-disk outbox for pending license check reports, keyed by ``check_key``.
+
+    A newer run for the same ``check_key`` replaces any unsent older run. Pending runs survive
+    process restarts and reuse the exact ``idempotency_key`` and JSON body on retry.
+    """
+
+    def __init__(self, path: str | os.PathLike, *, logger: Any = None):
+        self._path = Path(path)
+        self._logger = logger
+        self._lock = threading.Lock()
+        self._flush_lock = threading.Lock()
+
+    def _quarantine_corrupt(self) -> None:
+        stamp = int(time.time() * 1000)
+        target = self._path.with_name(f"{self._path.name}.corrupt.{stamp}")
+        try:
+            os.replace(self._path, target)
+        except OSError:
+            return
+        try:
+            existing = sorted(
+                self._path.parent.glob(f"{self._path.name}.corrupt.*"),
+                key=lambda p: p.stat().st_mtime,
+            )
+            for stale in existing[:-_MAX_QUARANTINE_FILES]:
+                try:
+                    stale.unlink()
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+    def _read(self) -> dict[str, dict[str, Any]]:
+        try:
+            raw = self._path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {}
+        except OSError as error:
+            self._log("warning", f"[LicenseReportOutbox] could not read {self._path}: {error}")
+            return {}
+        try:
+            data = json.loads(raw)
+        except ValueError as error:
+            self._log("warning", f"[LicenseReportOutbox] corrupt JSON in {self._path}; quarantining: {error}")
+            self._quarantine_corrupt()
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        cleaned: dict[str, dict[str, Any]] = {}
+        for check_key, entry in data.items():
+            if (
+                isinstance(check_key, str)
+                and isinstance(entry, dict)
+                and isinstance(entry.get("idempotency_key"), str)
+                and isinstance(entry.get("body"), dict)
+            ):
+                cleaned[check_key] = entry
+        return cleaned
+
+    def _write(self, entries: dict[str, dict[str, Any]]) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(self._path, json.dumps(entries))
+
+    def _log(self, level: str, message: str) -> None:
+        if self._logger is not None:
+            getattr(self._logger, level, self._logger.info)(message)
+
+    def pending(self) -> dict[str, tuple[str, dict]]:
+        with self._lock:
+            return {k: (v["idempotency_key"], v["body"]) for k, v in self._read().items()}
+
+    def count(self) -> int:
+        return len(self.pending())
+
+    def put(self, check_key: str, idempotency_key: str, body: dict) -> None:
+        with self._lock:
+            entries = self._read()
+            entries[check_key] = {"idempotency_key": idempotency_key, "body": body}
+            self._write(entries)
+
+    def remove(self, check_key: str, idempotency_key: Optional[str] = None) -> None:
+        with self._lock:
+            entries = self._read()
+            current = entries.get(check_key)
+            if current is None:
+                return
+            if idempotency_key is not None and current.get("idempotency_key") != idempotency_key:
+                return
+            del entries[check_key]
+            self._write(entries)
+
+    def clear(self) -> None:
+        with self._lock:
+            if self._path.exists():
+                self._write({})
+
+    def flush(self, client: AgentApiClient) -> tuple[bool, bool]:
+        """Deliver pending license reports. Returns ``(all_ok, outdated_revision_seen)``."""
+        with self._flush_lock:
+            pending = self.pending()
+            if not pending:
+                return True, False
+            ok = True
+            outdated = False
+            for check_key, (idempotency_key, body) in pending.items():
+                try:
+                    ack = client.report_license_check(check_key, body, idempotency_key)
+                except (errors.Unauthenticated, errors.NotEnrolled) as error:
+                    self._log("info", f"[Licenses] Report for {check_key} deferred: {error}")
+                    ok = False
+                    continue
+                except errors.Conflict as error:
+                    if error.code == "request_in_progress":
+                        self._log("info", f"[Licenses] Report for {check_key} deferred (in progress): {error}")
+                        ok = False
+                        continue
+                    self._log("warning", f"[Licenses] Report for {check_key} dropped: {error}")
+                    self.remove(check_key, idempotency_key)
+                    continue
+                except errors.AgentApiError as error:
+                    if not error.is_retryable:
+                        self._log("warning", f"[Licenses] Report for {check_key} dropped: {error}")
+                        self.remove(check_key, idempotency_key)
+                        continue
+                    self._log("info", f"[Licenses] Report for {check_key} deferred: {error}")
+                    ok = False
+                    continue
+                result_info = ack.get("result") if isinstance(ack, dict) else None
+                outcome = result_info.get("value") if isinstance(result_info, dict) else result_info
+                if outcome == "outdated_revision":
+                    self._log("info", f"[Licenses] Check {check_key} revision outdated; will refresh definitions")
+                    outdated = True
+                self.remove(check_key, idempotency_key)
+            return ok, outdated

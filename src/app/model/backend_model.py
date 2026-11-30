@@ -28,10 +28,12 @@ from src.core.agent_api import (
     AgentIdentity,
     BookingResult,
     IdentityStore,
+    LicenseReportOutbox,
     SessionLogOutbox,
     load_credentials,
 )
 from src.core.agent_api import errors as agent_errors
+from src.core.agent_api.client import CAPABILITY_EQUIPMENT_STATE, CAPABILITY_STORAGE_QUOTAS
 from src.core.licensing import CheckResult, result_body
 from src.core.monitoring import DeviceObservationReporter
 from src.core.runtime import FailureTracker, RunnerLifecycleState, RuntimeStateStore
@@ -47,6 +49,7 @@ class BackendModel(BaseModel):
         self._store: Optional[IdentityStore] = None
         self._client: Optional[AgentApiClient] = None
         self._session_logs: Optional[SessionLogOutbox] = None
+        self._license_outbox: Optional[LicenseReportOutbox] = None
         self._state_store: Optional[RuntimeStateStore] = None
         self._heartbeat_tracker = FailureTracker()
         self._heartbeat_not_before = 0.0
@@ -55,7 +58,6 @@ class BackendModel(BaseModel):
         self._capabilities_read_at = 0.0
         self._license_checks_etag = ""
         self._last_license_sequence = 0
-        self._pending_license_reports: dict[str, tuple[str, dict]] = {}  # check key -> (idempotency key, body)
         self._last_heartbeat_ok: Optional[bool] = None
         self._last_heartbeat_at: Optional[datetime] = None
         self._operator_cache: dict[str, tuple[float, Optional[bool]]] = {}  # username -> (read at, answer)
@@ -72,6 +74,10 @@ class BackendModel(BaseModel):
             "", timeout=5, verify=self._app_settings.tls_verify, logger=self._logger if debug else None
         )
         self._session_logs = SessionLogOutbox(self._app_config.SESSION_LOG_OUTBOX_FILE, logger=self._logger)
+        self._license_outbox = LicenseReportOutbox(
+            os.path.join(self._app_config.AGENT_DIR, "license_report_outbox.json"),
+            logger=self._logger,
+        )
         self.reload_identity()
         self._update_runtime_state(
             mode="desktop",
@@ -134,10 +140,10 @@ class BackendModel(BaseModel):
     def reload_identity(self) -> bool:
         """(Re)load the enrolled identity and key from disk; returns True when usable."""
         with self._lock:
+            previous_uid = self.identity.agent_uid if self.identity else None
             self._capabilities = ()
             self._capabilities_read_at = 0.0
             self._license_checks_etag = ""
-            self._pending_license_reports.clear()
             self._heartbeat_tracker.record_success()
             self._heartbeat_not_before = 0.0
 
@@ -150,6 +156,8 @@ class BackendModel(BaseModel):
                 self._client.set_credentials(None, None)
                 self._logger.error(f"[Backend] Key of agent {identity.agent_uid} is missing; enroll again.")
                 return False
+            if previous_uid and previous_uid != identity.agent_uid and self._license_outbox is not None:
+                self._license_outbox.clear()
             self._client.base_url = identity.backend_url
             self._client.verify = self._app_settings.tls_verify
             self._client.set_credentials(identity, key)
@@ -194,7 +202,7 @@ class BackendModel(BaseModel):
             self._update_runtime_state(state=RunnerLifecycleState.NOT_ENROLLED, last_heartbeat_ok=False)
             return False
         try:
-            self._client.heartbeat()
+            self._client.heartbeat(agent_version=str(self._app_config.APP_VERSION))
         except agent_errors.Unauthenticated as e:
             self._last_heartbeat_ok = False
             delay = self._heartbeat_tracker.record_failure(str(e), is_auth_error=True)
@@ -241,7 +249,33 @@ class BackendModel(BaseModel):
         )
         return True
 
-    # ------------------------------------------------------------------ activity & session logs
+    # ------------------------------------------------------------------ state, activity & storage quotas
+
+    def report_equipment_state(self, state: dict) -> bool:
+        """``PATCH /agent/equipment/state``: report OS, IP, disk usage and system info."""
+        if not self.is_enrolled or not self.supports(CAPABILITY_EQUIPMENT_STATE):
+            return False
+        try:
+            self._enrolled_client().report_equipment_state(state)
+            return True
+        except agent_errors.AgentApiError as e:
+            self._logger.warning(f"[Backend] Equipment state report failed: {e}")
+            return False
+
+    def report_storage_quotas(self, measured_at: datetime, measurements: list[dict]) -> bool:
+        """``POST /agent/storage-quotas``: upload per-user shared-drive storage measurements."""
+        if not self.is_enrolled or not self.supports(CAPABILITY_STORAGE_QUOTAS):
+            return False
+        body = {
+            "measured_at": _aware_iso(measured_at),
+            "measurements": measurements,
+        }
+        try:
+            self._enrolled_client().report_storage_quotas(body)
+            return True
+        except agent_errors.AgentApiError as e:
+            self._logger.warning(f"[Backend] Storage quota report failed: {e}")
+            return False
 
     def report_activity(self, status: ActivityStatus, session: Optional[RemoteSession]) -> bool:
         """``PATCH /agent/equipment/activity``. The backend derives inactive/offline times itself."""
@@ -393,7 +427,7 @@ class BackendModel(BaseModel):
         return items
 
     def report_license_check(self, result: CheckResult) -> bool:
-        """Send one check run (a newer run replaces an unsent older one); retried on the next call."""
+        """Persist one check run to the license outbox and deliver it; retried on the next call."""
         with self._lock:
             sequence = max(self._last_license_sequence + 1, int(time.time() * 1000))
             self._last_license_sequence = sequence
@@ -405,53 +439,17 @@ class BackendModel(BaseModel):
                 f"({encoded_len} bytes); not sent"
             )
             return False
-        with self._lock:
-            self._pending_license_reports[result.check_key] = (str(uuid.uuid4()), body)
+        if self._license_outbox is not None:
+            self._license_outbox.put(result.check_key, str(uuid.uuid4()), body)
         return self.flush_license_reports()
 
     def flush_license_reports(self) -> bool:
-        if not self.is_enrolled:
+        if not self.is_enrolled or self._license_outbox is None:
             return False
-        with self._lock:
-            pending = dict(self._pending_license_reports)
-        ok = True
-        for check_key, (idempotency_key, body) in pending.items():
-            try:
-                ack = self._client.report_license_check(check_key, body, idempotency_key)
-            except (agent_errors.Unauthenticated, agent_errors.NotEnrolled) as e:
-                self._logger.info(f"[Licenses] Report for {check_key} deferred: {e}")
-                ok = False
-                continue
-            except agent_errors.Conflict as e:
-                if e.code == "request_in_progress":
-                    self._logger.info(f"[Licenses] Report for {check_key} deferred (in progress): {e}")
-                    ok = False
-                    continue
-                self._logger.warning(f"[Licenses] Report for {check_key} dropped: {e}")
-                with self._lock:
-                    if self._pending_license_reports.get(check_key, (None,))[0] == idempotency_key:
-                        del self._pending_license_reports[check_key]
-                continue
-            except agent_errors.AgentApiError as e:
-                if not e.is_retryable:
-                    # 404: the check no longer runs here; 413/422: the backend refuses this run for good.
-                    self._logger.warning(f"[Licenses] Report for {check_key} dropped: {e}")
-                    with self._lock:
-                        if self._pending_license_reports.get(check_key, (None,))[0] == idempotency_key:
-                            del self._pending_license_reports[check_key]
-                    continue
-                self._logger.info(f"[Licenses] Report for {check_key} deferred: {e}")
-                ok = False
-                continue
-            result_info = ack.get("result") if isinstance(ack, dict) else None
-            outcome = result_info.get("value") if isinstance(result_info, dict) else result_info
-            if outcome == "outdated_revision":
-                self._logger.info(f"[Licenses] Check {check_key} revision outdated; will refresh definitions")
-                with self._lock:
-                    self._license_checks_etag = ""
+        ok, outdated = self._license_outbox.flush(self._client)
+        if outdated:
             with self._lock:
-                if self._pending_license_reports.get(check_key, (None,))[0] == idempotency_key:
-                    del self._pending_license_reports[check_key]
+                self._license_checks_etag = ""
         return ok
 
     # ------------------------------------------------------------------ device monitoring
