@@ -1,0 +1,865 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "$(terminal) Setup Virtual Environment",
+            "detail": "Bootstrap uv and sync Python 3.14 workspace into .venv via setup_venv.py",
+            "type": "shell",
+            "command": "python3",
+            "args": [
+                "setup_venv.py"
+            ],
+            "windows": {
+                "command": "python",
+                "args": [
+                    "setup_venv.py"
+                ]
+            },
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(sync) Sync Dependencies (uv)",
+            "detail": "Sync locked Python 3.14 workspace packages into .venv (matches CI)",
+            "type": "shell",
+            "command": "uv",
+            "args": [
+                "sync",
+                "--python",
+                "3.14",
+                "--all-packages",
+                "--frozen"
+            ],
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(gear) Setup Build Environment",
+            "detail": "Copy tools/build scripts into prj/build (required before running Windows build tasks)",
+            "type": "shell",
+            "command": "setup_builder_env.bat",
+            "options": {
+                "cwd": "${workspaceFolder}\\prj\\config\\builder",
+                "shell": {
+                    "executable": "cmd.exe",
+                    "args": [
+                        "/d",
+                        "/c"
+                    ]
+                }
+            },
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": true,
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(shield) Environment Check",
+            "detail": "Verify build tools, Python packages, and signing keys (requires Setup Build Environment)",
+            "type": "shell",
+            "command": "01_env_check.bat",
+            "options": {
+                "cwd": "${workspaceFolder}\\prj\\build",
+                "env": {
+                    "BATCH_NO_PAUSE": "1"
+                },
+                "shell": {
+                    "executable": "cmd.exe",
+                    "args": [
+                        "/d",
+                        "/c"
+                    ]
+                }
+            },
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(key) Decrypt Signing Key",
+            "detail": "Decrypt prj/config/keys/ed25519_priv_encrypted.pem for local signed builds",
+            "type": "shell",
+            "command": "uv",
+            "args": [
+                "run",
+                "python",
+                "tools/build/scripts/ed25519_key.py",
+                "decrypt",
+                "prj/config/keys/ed25519_priv_encrypted.pem",
+                "prj/config/keys/ed25519_priv.pem"
+            ],
+            "windows": {
+                "command": "key_decrypt.bat",
+                "args": [],
+                "options": {
+                    "cwd": "${workspaceFolder}\\prj\\config\\keys",
+                    "shell": {
+                        "executable": "cmd.exe",
+                        "args": [
+                            "/d",
+                            "/c"
+                        ]
+                    }
+                }
+            },
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": true,
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(play) Run Application",
+            "detail": "Launch the Lab Mango Agent desktop application from .venv",
+            "type": "shell",
+            "command": "uv",
+            "args": [
+                "run",
+                "python",
+                "src/main.py"
+            ],
+            "windows": {
+                "command": "run_app.bat",
+                "args": [],
+                "options": {
+                    "shell": {
+                        "executable": "cmd.exe",
+                        "args": [
+                            "/d",
+                            "/c"
+                        ]
+                    }
+                }
+            },
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": true,
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(debug-start) Run Agent Headless (Once)",
+            "detail": "Run a single headless agent daemon cycle in the foreground without Qt",
+            "type": "shell",
+            "command": "uv",
+            "args": [
+                "run",
+                "python",
+                "src/agent_cli.py",
+                "run",
+                "--once"
+            ],
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(pulse) Agent Doctor (Offline)",
+            "detail": "Run offline preflight diagnostics (environment, identity, outbox, service)",
+            "type": "shell",
+            "command": "uv",
+            "args": [
+                "run",
+                "python",
+                "src/agent_cli.py",
+                "doctor",
+                "--offline"
+            ],
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(info) Agent Status",
+            "detail": "Check agent enrollment state and live backend heartbeat",
+            "type": "shell",
+            "command": "uv",
+            "args": [
+                "run",
+                "python",
+                "src/agent_cli.py",
+                "status"
+            ],
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(beaker) Run Tests (Full Suite)",
+            "detail": "Run the full pytest suite with offscreen Qt (matches Windows CI)",
+            "type": "shell",
+            "command": "uv",
+            "args": [
+                "run",
+                "pytest",
+                "-q"
+            ],
+            "options": {
+                "env": {
+                    "QT_QPA_PLATFORM": "offscreen"
+                }
+            },
+            "group": {
+                "kind": "test",
+                "isDefault": true
+            },
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": false
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(beaker) Run Tests (Core / Qt-free)",
+            "detail": "Run Qt-free core, runtime, monitoring, licensing, packaging, and Linux tests (matches Linux CI)",
+            "type": "shell",
+            "command": "uv",
+            "args": [
+                "run",
+                "pytest",
+                "-q",
+                "tests/agent_api",
+                "tests/runtime",
+                "tests/monitoring",
+                "tests/licensing",
+                "tests/packaging",
+                "tests/linux"
+            ],
+            "group": "test",
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(beaker) Run Tests (Current File)",
+            "detail": "Run pytest on the currently active editor file",
+            "type": "shell",
+            "command": "uv",
+            "args": [
+                "run",
+                "pytest",
+                "-v",
+                "${file}"
+            ],
+            "options": {
+                "env": {
+                    "QT_QPA_PLATFORM": "offscreen"
+                }
+            },
+            "group": "test",
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(checklist) Lint (Ruff Check)",
+            "detail": "Run Ruff linter across app, core, CLI, and tests (matches CI)",
+            "type": "shell",
+            "command": "uv",
+            "args": [
+                "run",
+                "ruff",
+                "check",
+                "--output-format=concise",
+                "src/app",
+                "src/core",
+                "src/agent_cli.py",
+                "src/main.py",
+                "tests"
+            ],
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": {
+                "owner": "ruff",
+                "fileLocation": [
+                    "relative",
+                    "${workspaceFolder}"
+                ],
+                "pattern": {
+                    "regexp": "^(.+?):(\\d+):(\\d+):\\s+([A-Za-z0-9-]+)\\s+(.*)$",
+                    "file": 1,
+                    "line": 2,
+                    "column": 3,
+                    "code": 4,
+                    "message": 5
+                }
+            }
+        },
+        {
+            "label": "$(checklist) Format Check (Ruff)",
+            "detail": "Verify Ruff formatting on core, CLI, and tests (matches CI)",
+            "type": "shell",
+            "command": "uv",
+            "args": [
+                "run",
+                "ruff",
+                "format",
+                "--check",
+                "src/core",
+                "src/agent_cli.py",
+                "tests"
+            ],
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": false
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "_ruff-lint-fix",
+            "type": "shell",
+            "command": "uv",
+            "args": [
+                "run",
+                "ruff",
+                "check",
+                "--fix",
+                "src/app",
+                "src/core",
+                "src/agent_cli.py",
+                "src/main.py",
+                "tests"
+            ],
+            "hide": true,
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "_ruff-format-fix",
+            "type": "shell",
+            "command": "uv",
+            "args": [
+                "run",
+                "ruff",
+                "format",
+                "src/core",
+                "src/agent_cli.py",
+                "tests"
+            ],
+            "hide": true,
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": false
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(wand) Lint & Format Fix (Ruff)",
+            "detail": "Auto-fix Ruff lint issues and format core, CLI, and tests",
+            "dependsOn": [
+                "_ruff-lint-fix",
+                "_ruff-format-fix"
+            ],
+            "dependsOrder": "sequence",
+            "problemMatcher": []
+        },
+        {
+            "label": "$(verified) CI Check (Lint + Format + Tests)",
+            "detail": "Run Ruff lint, Ruff format check, and full pytest suite in sequence (pre-push check)",
+            "dependsOn": [
+                "$(checklist) Lint (Ruff Check)",
+                "$(checklist) Format Check (Ruff)",
+                "$(beaker) Run Tests (Full Suite)"
+            ],
+            "dependsOrder": "sequence",
+            "group": "test",
+            "problemMatcher": []
+        },
+        {
+            "label": "$(device-desktop) Qt Designer",
+            "detail": "Launch Qt Designer for editing .ui files (requires Setup Build Environment)",
+            "type": "shell",
+            "command": "02_qtdesigner.bat",
+            "options": {
+                "cwd": "${workspaceFolder}\\prj\\build",
+                "shell": {
+                    "executable": "cmd.exe",
+                    "args": [
+                        "/d",
+                        "/c"
+                    ]
+                }
+            },
+            "presentation": {
+                "echo": true,
+                "reveal": "silent",
+                "focus": false,
+                "panel": "dedicated"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(file-code) UI to Python",
+            "detail": "Compile Qt Designer .ui files into Python modules (requires Setup Build Environment)",
+            "type": "shell",
+            "command": "03_ui2py.bat",
+            "options": {
+                "cwd": "${workspaceFolder}\\prj\\build",
+                "env": {
+                    "BATCH_NO_PAUSE": "1"
+                },
+                "shell": {
+                    "executable": "cmd.exe",
+                    "args": [
+                        "/d",
+                        "/c"
+                    ]
+                }
+            },
+            "group": "build",
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(package) Build Resources",
+            "detail": "Convert images to SVG, generate .qrc manifest, and compile Qt resources (requires Setup Build Environment)",
+            "type": "shell",
+            "command": "04_build_resources.bat",
+            "options": {
+                "cwd": "${workspaceFolder}\\prj\\build",
+                "env": {
+                    "BATCH_NO_PAUSE": "1"
+                },
+                "shell": {
+                    "executable": "cmd.exe",
+                    "args": [
+                        "/d",
+                        "/c"
+                    ]
+                }
+            },
+            "group": "build",
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(tools) Build Software",
+            "detail": "Incremental Windows PyInstaller build + ZIP + NuGet package (requires Setup Build Environment)",
+            "type": "shell",
+            "command": "05_build.bat",
+            "options": {
+                "cwd": "${workspaceFolder}\\prj\\build",
+                "env": {
+                    "BATCH_NO_PAUSE": "1"
+                },
+                "shell": {
+                    "executable": "cmd.exe",
+                    "args": [
+                        "/d",
+                        "/c"
+                    ]
+                }
+            },
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(sync) Rebuild Software",
+            "detail": "Clean Windows rebuild from scratch + ZIP + NuGet package (requires Setup Build Environment)",
+            "type": "shell",
+            "command": "06_rebuild.bat",
+            "options": {
+                "cwd": "${workspaceFolder}\\prj\\build",
+                "env": {
+                    "BATCH_NO_PAUSE": "1"
+                },
+                "shell": {
+                    "executable": "cmd.exe",
+                    "args": [
+                        "/d",
+                        "/c"
+                    ]
+                }
+            },
+            "group": "build",
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(package) Build NuGet Package",
+            "detail": "Pack the built Windows ZIP into a Chocolatey .nupkg (requires Build Software first)",
+            "type": "shell",
+            "command": "13_build_nuget.bat",
+            "options": {
+                "cwd": "${workspaceFolder}\\prj\\build",
+                "env": {
+                    "BATCH_NO_PAUSE": "1"
+                },
+                "shell": {
+                    "executable": "cmd.exe",
+                    "args": [
+                        "/d",
+                        "/c"
+                    ]
+                }
+            },
+            "group": "build",
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(package) Build Linux Package",
+            "detail": "Build Linux bundle (.tar.gz, and optionally .deb / .rpm via nfpm)",
+            "type": "shell",
+            "command": "uv",
+            "args": [
+                "run",
+                "python",
+                "tools/build/scripts/build_linux.py",
+                "--profile",
+                "${input:linuxProfile}",
+                "--formats",
+                "${input:linuxFormats}"
+            ],
+            "group": "build",
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(trash) Clean All",
+            "detail": "Remove all build artifacts, caches, and temporary outputs (requires Setup Build Environment)",
+            "type": "shell",
+            "command": "07_cleanall.bat",
+            "options": {
+                "cwd": "${workspaceFolder}\\prj\\build",
+                "env": {
+                    "BATCH_NO_PAUSE": "1"
+                },
+                "shell": {
+                    "executable": "cmd.exe",
+                    "args": [
+                        "/d",
+                        "/c"
+                    ]
+                }
+            },
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(tag) Bump Version",
+            "detail": "Interactively bump APP_VERSION and collect changelog entries",
+            "type": "shell",
+            "command": "uv",
+            "args": [
+                "run",
+                "python",
+                "tools/build/scripts/bump_version.py"
+            ],
+            "windows": {
+                "command": "08_bump_version.bat",
+                "args": [],
+                "options": {
+                    "cwd": "${workspaceFolder}\\prj\\build",
+                    "env": {
+                        "BATCH_NO_PAUSE": "1"
+                    },
+                    "shell": {
+                        "executable": "cmd.exe",
+                        "args": [
+                            "/d",
+                            "/c"
+                        ]
+                    }
+                }
+            },
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": true,
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(history) Build History",
+            "detail": "Show build audit history and aggregate statistics",
+            "type": "shell",
+            "command": "uv",
+            "args": [
+                "run",
+                "python",
+                "tools/build/scripts/build_history.py"
+            ],
+            "windows": {
+                "command": "09_build_history.bat",
+                "args": [],
+                "options": {
+                    "cwd": "${workspaceFolder}\\prj\\build",
+                    "env": {
+                        "BATCH_NO_PAUSE": "1"
+                    },
+                    "shell": {
+                        "executable": "cmd.exe",
+                        "args": [
+                            "/d",
+                            "/c"
+                        ]
+                    }
+                }
+            },
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(list-ordered) Generate Changelog",
+            "detail": "Generate CHANGELOG.md from git tag history and commit subjects",
+            "type": "shell",
+            "command": "uv",
+            "args": [
+                "run",
+                "python",
+                "tools/build/scripts/changelog_gen.py"
+            ],
+            "windows": {
+                "command": "10_changelog.bat",
+                "args": [],
+                "options": {
+                    "cwd": "${workspaceFolder}\\prj\\build",
+                    "env": {
+                        "BATCH_NO_PAUSE": "1"
+                    },
+                    "shell": {
+                        "executable": "cmd.exe",
+                        "args": [
+                            "/d",
+                            "/c"
+                        ]
+                    }
+                }
+            },
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(cloud-upload) Artifactory Deploy",
+            "detail": "Interactively deploy ZIP, metadata, and NuGet artifacts to Artifactory (requires Setup Build Environment)",
+            "type": "shell",
+            "command": "11_artifactory_deploy.bat",
+            "options": {
+                "cwd": "${workspaceFolder}\\prj\\build",
+                "shell": {
+                    "executable": "cmd.exe",
+                    "args": [
+                        "/d",
+                        "/c"
+                    ]
+                }
+            },
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": true,
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(cloud-upload) Force Deploy (re-deploy same version)",
+            "detail": "Interactively re-deploy the current version to Artifactory with --force (requires Setup Build Environment)",
+            "type": "shell",
+            "command": "11_artifactory_deploy.bat",
+            "args": [
+                "--force"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}\\prj\\build",
+                "shell": {
+                    "executable": "cmd.exe",
+                    "args": [
+                        "/d",
+                        "/c"
+                    ]
+                }
+            },
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": true,
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "$(rocket) Release (Rebuild + Deploy)",
+            "detail": "Full release pipeline: clean rebuild, Artifactory deploy, and git tag (requires Setup Build Environment)",
+            "type": "shell",
+            "command": "12_release.bat",
+            "options": {
+                "cwd": "${workspaceFolder}\\prj\\build",
+                "shell": {
+                    "executable": "cmd.exe",
+                    "args": [
+                        "/d",
+                        "/c"
+                    ]
+                }
+            },
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": true,
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
+        }
+    ],
+    "inputs": [
+        {
+            "id": "linuxProfile",
+            "type": "pickString",
+            "description": "Linux bundle profile",
+            "options": [
+                "desktop",
+                "headless"
+            ],
+            "default": "desktop"
+        },
+        {
+            "id": "linuxFormats",
+            "type": "pickString",
+            "description": "Linux package formats to build (comma-separated)",
+            "options": [
+                "tar",
+                "tar,deb,rpm",
+                "tar,deb",
+                "tar,rpm"
+            ],
+            "default": "tar,deb,rpm"
+        }
+    ]
+}
