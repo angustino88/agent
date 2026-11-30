@@ -10,8 +10,8 @@ MIN_UV_VERSION = (0, 4, 0)
 
 def check_python_version():
     print(f"Python version: {sys.version}")
-    if sys.version_info[:2] != (3, 12):
-        print("❌ Python 3.12.x is required.")
+    if sys.version_info[:2] != (3, 14):
+        print("❌ Python 3.14.x is required.")
         sys.exit(1)
 
 
@@ -74,7 +74,7 @@ def sync_workspace():
 
     cmd = [
         sys.executable, "-m", "uv", "sync",
-        "--python", "3.12",
+        "--python", "3.14",
         "--all-packages",       # ← installs ALL workspace members
     ]
 

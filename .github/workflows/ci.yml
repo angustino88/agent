@@ -24,11 +24,11 @@ jobs:
           version: "0.11.32"
       - name: Lint & format check
         run: |
-          uv run --no-project --python 3.12 --with ruff==0.14.3 ruff check src/app src/core src/agent_cli.py src/main.py tests
-          uv run --no-project --python 3.12 --with ruff==0.14.3 ruff format --check src/core src/agent_cli.py tests
+          uv run --no-project --python 3.14 --with ruff==0.14.3 ruff check src/app src/core src/agent_cli.py src/main.py tests
+          uv run --no-project --python 3.14 --with ruff==0.14.3 ruff format --check src/core src/agent_cli.py tests
       - name: Unit tests (Qt-free core, runtime, CLI)
         run: |
-          uv run --no-project --python 3.12 \
+          uv run --no-project --python 3.14 \
             --with pytest==8.4.2 \
             --with cryptography==46.0.7 \
             --with requests==2.33.1 \
@@ -36,12 +36,12 @@ jobs:
             pytest -q tests/agent_api tests/runtime tests/monitoring tests/licensing tests/packaging tests/linux
       - name: CLI smoke tests
         run: |
-          uv run --no-project --python 3.12 \
+          uv run --no-project --python 3.14 \
             --with cryptography==46.0.7 \
             --with requests==2.33.1 \
             --with keyring==25.6.0 \
             python src/agent_cli.py version --json
-          uv run --no-project --python 3.12 \
+          uv run --no-project --python 3.14 \
             --with cryptography==46.0.7 \
             --with requests==2.33.1 \
             --with keyring==25.6.0 \
@@ -58,7 +58,7 @@ jobs:
         with:
           version: "0.11.32"
       - name: Install workspace
-        run: uv sync --python 3.12 --all-packages --frozen
+        run: uv sync --python 3.14 --all-packages --frozen
       - name: Lint (agent API, runtime, CLI, app, tests)
         run: |
           uv run ruff check src/app src/core src/agent_cli.py src/main.py tests

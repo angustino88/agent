@@ -8,7 +8,7 @@ to the department's Lab Mango backend through the signed agent API.
 - Backend contract, feature mapping and what changed: [docs/agent-backend-integration.md](docs/agent-backend-integration.md)
 - Build parameters: [docs/build-deployment-guide.md](docs/build-deployment-guide.md)
 
-## Quick start (development, Windows, Python 3.12)
+## Quick start (development, Windows / Linux, Python 3.14)
 
 ```powershell
 python setup_venv.py                 # uv sync --all-packages --frozen into .venv
