@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'ServerConfigGui.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.11.0
+## Created by: Qt User Interface Compiler version 6.12.0
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -24,8 +24,8 @@ class Ui_ServerConfigDialog(object):
     def setupUi(self, ServerConfigDialog):
         if not ServerConfigDialog.objectName():
             ServerConfigDialog.setObjectName(u"ServerConfigDialog")
-        ServerConfigDialog.resize(560, 560)
-        ServerConfigDialog.setMinimumSize(QSize(520, 530))
+        ServerConfigDialog.resize(640, 620)
+        ServerConfigDialog.setMinimumSize(QSize(590, 590))
         icon = QIcon()
         icon.addFile(u":/icons/server-security.svg", QSize(), QIcon.Mode.Normal, QIcon.State.Off)
         ServerConfigDialog.setWindowIcon(icon)
@@ -74,9 +74,9 @@ class Ui_ServerConfigDialog(object):
         self.backend_card = QFrame(ServerConfigDialog)
         self.backend_card.setObjectName(u"backend_card")
         self.backend_card_layout = QVBoxLayout(self.backend_card)
-        self.backend_card_layout.setSpacing(10)
+        self.backend_card_layout.setSpacing(12)
         self.backend_card_layout.setObjectName(u"backend_card_layout")
-        self.backend_card_layout.setContentsMargins(16, 14, 16, 14)
+        self.backend_card_layout.setContentsMargins(18, 14, 18, 16)
         self.backend_heading = QLabel(self.backend_card)
         self.backend_heading.setObjectName(u"backend_heading")
 
@@ -84,11 +84,14 @@ class Ui_ServerConfigDialog(object):
 
         self.backend_form = QFormLayout()
         self.backend_form.setObjectName(u"backend_form")
-        self.backend_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignTrailing|Qt.AlignmentFlag.AlignVCenter)
-        self.backend_form.setHorizontalSpacing(12)
-        self.backend_form.setVerticalSpacing(9)
+        self.backend_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
+        self.backend_form.setHorizontalSpacing(14)
+        self.backend_form.setVerticalSpacing(10)
+        self.backend_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.label_web_app = QLabel(self.backend_card)
         self.label_web_app.setObjectName(u"label_web_app")
+        self.label_web_app.setMinimumSize(QSize(128, 0))
+        self.label_web_app.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.backend_form.setWidget(0, QFormLayout.ItemRole.LabelRole, self.label_web_app)
 
@@ -100,6 +103,8 @@ class Ui_ServerConfigDialog(object):
 
         self.label_backend_url = QLabel(self.backend_card)
         self.label_backend_url.setObjectName(u"label_backend_url")
+        self.label_backend_url.setMinimumSize(QSize(128, 0))
+        self.label_backend_url.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.backend_form.setWidget(1, QFormLayout.ItemRole.LabelRole, self.label_backend_url)
 
@@ -111,6 +116,8 @@ class Ui_ServerConfigDialog(object):
 
         self.label_agent_uid = QLabel(self.backend_card)
         self.label_agent_uid.setObjectName(u"label_agent_uid")
+        self.label_agent_uid.setMinimumSize(QSize(128, 0))
+        self.label_agent_uid.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.backend_form.setWidget(2, QFormLayout.ItemRole.LabelRole, self.label_agent_uid)
 
@@ -141,9 +148,9 @@ class Ui_ServerConfigDialog(object):
         self.gateway_card = QFrame(ServerConfigDialog)
         self.gateway_card.setObjectName(u"gateway_card")
         self.gateway_card_layout = QVBoxLayout(self.gateway_card)
-        self.gateway_card_layout.setSpacing(10)
+        self.gateway_card_layout.setSpacing(12)
         self.gateway_card_layout.setObjectName(u"gateway_card_layout")
-        self.gateway_card_layout.setContentsMargins(16, 14, 16, 14)
+        self.gateway_card_layout.setContentsMargins(18, 14, 18, 16)
         self.gateway_heading = QLabel(self.gateway_card)
         self.gateway_heading.setObjectName(u"gateway_heading")
 
@@ -151,11 +158,14 @@ class Ui_ServerConfigDialog(object):
 
         self.gateway_form = QFormLayout()
         self.gateway_form.setObjectName(u"gateway_form")
-        self.gateway_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignTrailing|Qt.AlignmentFlag.AlignVCenter)
-        self.gateway_form.setHorizontalSpacing(12)
-        self.gateway_form.setVerticalSpacing(9)
+        self.gateway_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
+        self.gateway_form.setHorizontalSpacing(14)
+        self.gateway_form.setVerticalSpacing(10)
+        self.gateway_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.label_gateway_url = QLabel(self.gateway_card)
         self.label_gateway_url.setObjectName(u"label_gateway_url")
+        self.label_gateway_url.setMinimumSize(QSize(128, 0))
+        self.label_gateway_url.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.gateway_form.setWidget(0, QFormLayout.ItemRole.LabelRole, self.label_gateway_url)
 
@@ -167,6 +177,8 @@ class Ui_ServerConfigDialog(object):
 
         self.label_auth_status = QLabel(self.gateway_card)
         self.label_auth_status.setObjectName(u"label_auth_status")
+        self.label_auth_status.setMinimumSize(QSize(128, 0))
+        self.label_auth_status.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.gateway_form.setWidget(1, QFormLayout.ItemRole.LabelRole, self.label_auth_status)
 
@@ -185,9 +197,9 @@ class Ui_ServerConfigDialog(object):
         self.security_card = QFrame(ServerConfigDialog)
         self.security_card.setObjectName(u"security_card")
         self.security_card_layout = QVBoxLayout(self.security_card)
-        self.security_card_layout.setSpacing(10)
+        self.security_card_layout.setSpacing(12)
         self.security_card_layout.setObjectName(u"security_card_layout")
-        self.security_card_layout.setContentsMargins(16, 14, 16, 14)
+        self.security_card_layout.setContentsMargins(18, 14, 18, 16)
         self.security_heading = QLabel(self.security_card)
         self.security_heading.setObjectName(u"security_heading")
 
@@ -195,11 +207,14 @@ class Ui_ServerConfigDialog(object):
 
         self.security_form = QFormLayout()
         self.security_form.setObjectName(u"security_form")
-        self.security_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignTrailing|Qt.AlignmentFlag.AlignVCenter)
-        self.security_form.setHorizontalSpacing(12)
-        self.security_form.setVerticalSpacing(9)
+        self.security_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
+        self.security_form.setHorizontalSpacing(14)
+        self.security_form.setVerticalSpacing(10)
+        self.security_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.label_otp_master = QLabel(self.security_card)
         self.label_otp_master.setObjectName(u"label_otp_master")
+        self.label_otp_master.setMinimumSize(QSize(128, 0))
+        self.label_otp_master.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.security_form.setWidget(0, QFormLayout.ItemRole.LabelRole, self.label_otp_master)
 
@@ -225,6 +240,8 @@ class Ui_ServerConfigDialog(object):
 
         self.label_safe_mode = QLabel(self.security_card)
         self.label_safe_mode.setObjectName(u"label_safe_mode")
+        self.label_safe_mode.setMinimumSize(QSize(128, 0))
+        self.label_safe_mode.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.security_form.setWidget(1, QFormLayout.ItemRole.LabelRole, self.label_safe_mode)
 
@@ -282,38 +299,38 @@ class Ui_ServerConfigDialog(object):
         self.enrollment_pill.setText(QCoreApplication.translate("ServerConfigDialog", u"Not Enrolled", None))
         self.enrollment_pill.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"badge-text", None))
         self.backend_card.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"card", None))
-        self.backend_heading.setText(QCoreApplication.translate("ServerConfigDialog", u"LAB MANGO BACKEND", None))
+        self.backend_heading.setText(QCoreApplication.translate("ServerConfigDialog", u"Lab Mango Backend", None))
         self.backend_heading.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"section-eyebrow", None))
         self.label_web_app.setText(QCoreApplication.translate("ServerConfigDialog", u"Web App URL", None))
-        self.label_web_app.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"hint", None))
+        self.label_web_app.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"field-label", None))
         self.label_backend_url.setText(QCoreApplication.translate("ServerConfigDialog", u"Backend URL", None))
-        self.label_backend_url.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"hint", None))
+        self.label_backend_url.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"field-label", None))
         self.label_agent_uid.setText(QCoreApplication.translate("ServerConfigDialog", u"Agent UID", None))
-        self.label_agent_uid.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"hint", None))
+        self.label_agent_uid.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"field-label", None))
 #if QT_CONFIG(tooltip)
         self.copy_uid_btn.setToolTip(QCoreApplication.translate("ServerConfigDialog", u"Copy Agent UID to clipboard", None))
 #endif // QT_CONFIG(tooltip)
         self.copy_uid_btn.setText(QCoreApplication.translate("ServerConfigDialog", u"Copy", None))
         self.copy_uid_btn.setProperty(u"variant", QCoreApplication.translate("ServerConfigDialog", u"compact", None))
         self.gateway_card.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"card", None))
-        self.gateway_heading.setText(QCoreApplication.translate("ServerConfigDialog", u"SERVICE GATEWAY", None))
+        self.gateway_heading.setText(QCoreApplication.translate("ServerConfigDialog", u"Service Gateway", None))
         self.gateway_heading.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"section-eyebrow", None))
         self.label_gateway_url.setText(QCoreApplication.translate("ServerConfigDialog", u"Gateway URL", None))
-        self.label_gateway_url.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"hint", None))
+        self.label_gateway_url.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"field-label", None))
         self.label_auth_status.setText(QCoreApplication.translate("ServerConfigDialog", u"Auth Status", None))
-        self.label_auth_status.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"hint", None))
+        self.label_auth_status.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"field-label", None))
         self.security_card.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"card", None))
-        self.security_heading.setText(QCoreApplication.translate("ServerConfigDialog", u"SECURITY", None))
+        self.security_heading.setText(QCoreApplication.translate("ServerConfigDialog", u"Security", None))
         self.security_heading.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"section-eyebrow", None))
         self.label_otp_master.setText(QCoreApplication.translate("ServerConfigDialog", u"OTP Master Code", None))
-        self.label_otp_master.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"hint", None))
+        self.label_otp_master.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"field-label", None))
 #if QT_CONFIG(tooltip)
         self.toggle_otp_btn.setToolTip(QCoreApplication.translate("ServerConfigDialog", u"Show or hide the OTP master code", None))
 #endif // QT_CONFIG(tooltip)
         self.toggle_otp_btn.setText(QCoreApplication.translate("ServerConfigDialog", u"Show", None))
         self.toggle_otp_btn.setProperty(u"variant", QCoreApplication.translate("ServerConfigDialog", u"compact", None))
         self.label_safe_mode.setText(QCoreApplication.translate("ServerConfigDialog", u"Safe Mode", None))
-        self.label_safe_mode.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"hint", None))
+        self.label_safe_mode.setProperty(u"role", QCoreApplication.translate("ServerConfigDialog", u"field-label", None))
         self.cancel_btn.setText(QCoreApplication.translate("ServerConfigDialog", u"Close", None))
         self.cancel_btn.setProperty(u"variant", QCoreApplication.translate("ServerConfigDialog", u"secondary", None))
 #if QT_CONFIG(tooltip)

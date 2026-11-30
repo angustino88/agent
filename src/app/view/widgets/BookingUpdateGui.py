@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'BookingUpdateGui.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.11.0
+## Created by: Qt User Interface Compiler version 6.12.0
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -25,8 +25,8 @@ class Ui_BookingUpdateDialog(object):
     def setupUi(self, BookingUpdateDialog):
         if not BookingUpdateDialog.objectName():
             BookingUpdateDialog.setObjectName(u"BookingUpdateDialog")
-        BookingUpdateDialog.resize(410, 260)
-        BookingUpdateDialog.setMinimumSize(QSize(380, 235))
+        BookingUpdateDialog.resize(430, 285)
+        BookingUpdateDialog.setMinimumSize(QSize(390, 260))
         icon = QIcon()
         icon.addFile(u":/icons/schedule.svg", QSize(), QIcon.Mode.Normal, QIcon.State.Off)
         BookingUpdateDialog.setWindowIcon(icon)
@@ -43,12 +43,15 @@ class Ui_BookingUpdateDialog(object):
         self.form_card.setObjectName(u"form_card")
         self.form_layout = QFormLayout(self.form_card)
         self.form_layout.setObjectName(u"form_layout")
-        self.form_layout.setLabelAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignTrailing|Qt.AlignmentFlag.AlignVCenter)
-        self.form_layout.setHorizontalSpacing(12)
+        self.form_layout.setLabelAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
+        self.form_layout.setHorizontalSpacing(14)
         self.form_layout.setVerticalSpacing(10)
+        self.form_layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.form_layout.setContentsMargins(16, 14, 16, 14)
         self.label_8 = QLabel(self.form_card)
         self.label_8.setObjectName(u"label_8")
+        self.label_8.setMinimumSize(QSize(84, 0))
+        self.label_8.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.form_layout.setWidget(0, QFormLayout.ItemRole.LabelRole, self.label_8)
 
@@ -59,6 +62,8 @@ class Ui_BookingUpdateDialog(object):
 
         self.label_6 = QLabel(self.form_card)
         self.label_6.setObjectName(u"label_6")
+        self.label_6.setMinimumSize(QSize(84, 0))
+        self.label_6.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.form_layout.setWidget(1, QFormLayout.ItemRole.LabelRole, self.label_6)
 
@@ -71,6 +76,8 @@ class Ui_BookingUpdateDialog(object):
 
         self.label_7 = QLabel(self.form_card)
         self.label_7.setObjectName(u"label_7")
+        self.label_7.setMinimumSize(QSize(84, 0))
+        self.label_7.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.form_layout.setWidget(2, QFormLayout.ItemRole.LabelRole, self.label_7)
 
@@ -128,12 +135,12 @@ class Ui_BookingUpdateDialog(object):
         self.title_label.setProperty(u"role", QCoreApplication.translate("BookingUpdateDialog", u"dialog-title", None))
         self.form_card.setProperty(u"role", QCoreApplication.translate("BookingUpdateDialog", u"card", None))
         self.label_8.setText(QCoreApplication.translate("BookingUpdateDialog", u"Action", None))
-        self.label_8.setProperty(u"role", QCoreApplication.translate("BookingUpdateDialog", u"hint", None))
+        self.label_8.setProperty(u"role", QCoreApplication.translate("BookingUpdateDialog", u"field-label", None))
         self.label_6.setText(QCoreApplication.translate("BookingUpdateDialog", u"Starts at", None))
-        self.label_6.setProperty(u"role", QCoreApplication.translate("BookingUpdateDialog", u"hint", None))
+        self.label_6.setProperty(u"role", QCoreApplication.translate("BookingUpdateDialog", u"field-label", None))
         self.from_datetime_edit.setDisplayFormat(QCoreApplication.translate("BookingUpdateDialog", u"yyyy-MM-dd HH:mm", None))
         self.label_7.setText(QCoreApplication.translate("BookingUpdateDialog", u"Ends at", None))
-        self.label_7.setProperty(u"role", QCoreApplication.translate("BookingUpdateDialog", u"hint", None))
+        self.label_7.setProperty(u"role", QCoreApplication.translate("BookingUpdateDialog", u"field-label", None))
         self.to_datetime_edit.setDisplayFormat(QCoreApplication.translate("BookingUpdateDialog", u"yyyy-MM-dd HH:mm", None))
         self.validation_label.setText("")
         self.validation_label.setProperty(u"role", QCoreApplication.translate("BookingUpdateDialog", u"error-text", None))

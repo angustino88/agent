@@ -10,9 +10,10 @@ Public API:
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication, QStyleFactory
 
 from . import tokens
@@ -75,8 +76,18 @@ class Theme:
         fusion = QStyleFactory.create("Fusion")
         if fusion is not None:
             app.setStyle(fusion)
+        cls._apply_font(app)
         cls._apply_palette(app)
         app.setStyleSheet(cls.load_qss(theme_name, asset_dir))
+
+    @staticmethod
+    def _apply_font(app: QApplication) -> None:
+        """Set a consistent, crisp default UI font across all windows and native dialogs."""
+        family = "Segoe UI" if sys.platform == "win32" else "Inter"
+        font = QFont(family, 10)
+        font.setStyleHint(QFont.StyleHint.SansSerif)
+        font.setHintingPreference(QFont.HintingPreference.PreferDefaultHinting)
+        app.setFont(font)
 
     @staticmethod
     def _apply_palette(app: QApplication) -> None:

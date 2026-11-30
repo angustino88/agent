@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<?xml version='1.0' encoding='UTF-8'?>
 <ui version="4.0">
  <class>SessionInfoDialog</class>
  <widget class="QDialog" name="SessionInfoDialog">
@@ -6,14 +6,14 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>520</width>
-    <height>490</height>
+    <width>540</width>
+    <height>540</height>
    </rect>
   </property>
   <property name="minimumSize">
    <size>
-    <width>480</width>
-    <height>465</height>
+    <width>500</width>
+    <height>510</height>
    </size>
   </property>
   <property name="windowTitle">
@@ -94,7 +94,7 @@
         <item>
          <widget class="QLabel" name="session_mode_dot">
           <property name="text">
-           <string/>
+           <string />
           </property>
           <property name="role" stdset="0">
            <string>status-dot</string>
@@ -210,7 +210,7 @@
         <item>
          <widget class="QLabel" name="hours_caption">
           <property name="text">
-           <string>HOURS</string>
+           <string>Hours</string>
           </property>
           <property name="alignment">
            <set>Qt::AlignmentFlag::AlignCenter</set>
@@ -262,7 +262,7 @@
         <item>
          <widget class="QLabel" name="minutes_caption">
           <property name="text">
-           <string>MIN</string>
+           <string>Minutes</string>
           </property>
           <property name="alignment">
            <set>Qt::AlignmentFlag::AlignCenter</set>
@@ -287,21 +287,21 @@
        <number>12</number>
       </property>
       <property name="leftMargin">
-       <number>16</number>
+       <number>18</number>
       </property>
       <property name="topMargin">
        <number>14</number>
       </property>
       <property name="rightMargin">
-       <number>16</number>
+       <number>18</number>
       </property>
       <property name="bottomMargin">
-       <number>14</number>
+       <number>16</number>
       </property>
       <item>
        <widget class="QLabel" name="info_heading_label">
         <property name="text">
-         <string>CONNECTION &amp; BOOKING</string>
+         <string>Connection &amp; Booking</string>
         </property>
         <property name="role" stdset="0">
          <string>section-eyebrow</string>
@@ -311,13 +311,13 @@
       <item>
        <layout class="QFormLayout" name="info_form">
         <property name="labelAlignment">
-         <set>Qt::AlignmentFlag::AlignRight|Qt::AlignmentFlag::AlignTrailing|Qt::AlignmentFlag::AlignVCenter</set>
+         <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
         </property>
         <property name="horizontalSpacing">
-         <number>12</number>
+         <number>14</number>
         </property>
         <property name="verticalSpacing">
-         <number>9</number>
+         <number>10</number>
         </property>
         <item row="0" column="0">
          <widget class="QLabel" name="label_2">
@@ -325,7 +325,16 @@
            <string>User</string>
           </property>
           <property name="role" stdset="0">
-           <string>hint</string>
+           <string>field-label</string>
+          </property>
+          <property name="minimumSize">
+           <size>
+            <width>106</width>
+            <height>0</height>
+           </size>
+          </property>
+          <property name="alignment">
+           <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
           </property>
          </widget>
         </item>
@@ -342,7 +351,16 @@
            <string>Booking code</string>
           </property>
           <property name="role" stdset="0">
-           <string>hint</string>
+           <string>field-label</string>
+          </property>
+          <property name="minimumSize">
+           <size>
+            <width>106</width>
+            <height>0</height>
+           </size>
+          </property>
+          <property name="alignment">
+           <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
           </property>
          </widget>
         </item>
@@ -382,7 +400,16 @@
            <string>Starts at</string>
           </property>
           <property name="role" stdset="0">
-           <string>hint</string>
+           <string>field-label</string>
+          </property>
+          <property name="minimumSize">
+           <size>
+            <width>106</width>
+            <height>0</height>
+           </size>
+          </property>
+          <property name="alignment">
+           <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
           </property>
          </widget>
         </item>
@@ -399,7 +426,16 @@
            <string>Ends at</string>
           </property>
           <property name="role" stdset="0">
-           <string>hint</string>
+           <string>field-label</string>
+          </property>
+          <property name="minimumSize">
+           <size>
+            <width>106</width>
+            <height>0</height>
+           </size>
+          </property>
+          <property name="alignment">
+           <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
           </property>
          </widget>
         </item>
@@ -416,7 +452,16 @@
            <string>Client host</string>
           </property>
           <property name="role" stdset="0">
-           <string>hint</string>
+           <string>field-label</string>
+          </property>
+          <property name="minimumSize">
+           <size>
+            <width>106</width>
+            <height>0</height>
+           </size>
+          </property>
+          <property name="alignment">
+           <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
           </property>
          </widget>
         </item>
@@ -433,7 +478,16 @@
            <string>Client IP</string>
           </property>
           <property name="role" stdset="0">
-           <string>hint</string>
+           <string>field-label</string>
+          </property>
+          <property name="minimumSize">
+           <size>
+            <width>106</width>
+            <height>0</height>
+           </size>
+          </property>
+          <property name="alignment">
+           <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
           </property>
          </widget>
         </item>
@@ -444,6 +498,9 @@
           </property>
          </widget>
         </item>
+        <property name="fieldGrowthPolicy">
+         <enum>QFormLayout::FieldGrowthPolicy::AllNonFixedFieldsGrow</enum>
+        </property>
        </layout>
       </item>
      </layout>
@@ -526,7 +583,7 @@
   <tabstop>end_booking_btn</tabstop>
  </tabstops>
  <resources>
-  <include location="../../../../qt_embedded/resources.qrc"/>
+  <include location="../../../../qt_embedded/resources.qrc" />
  </resources>
- <connections/>
+ <connections />
 </ui>

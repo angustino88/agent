@@ -114,7 +114,7 @@ class DeviceScanView(QDialog, BaseView, metaclass=metaclass_factory(QDialog, Bas
         table.setRowCount(len(dev_list))
 
         connected_count = 0
-        mono_font = QFont("Consolas")
+        mono_font = QFont("Consolas", 9)
         mono_font.setStyleHint(QFont.StyleHint.Monospace)
 
         for row, dev in enumerate(dev_list):

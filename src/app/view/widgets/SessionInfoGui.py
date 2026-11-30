@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'SessionInfoGui.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.11.0
+## Created by: Qt User Interface Compiler version 6.12.0
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -25,8 +25,8 @@ class Ui_SessionInfoDialog(object):
     def setupUi(self, SessionInfoDialog):
         if not SessionInfoDialog.objectName():
             SessionInfoDialog.setObjectName(u"SessionInfoDialog")
-        SessionInfoDialog.resize(520, 490)
-        SessionInfoDialog.setMinimumSize(QSize(480, 465))
+        SessionInfoDialog.resize(540, 540)
+        SessionInfoDialog.setMinimumSize(QSize(500, 510))
         icon = QIcon()
         icon.addFile(u":/icons/schedule.svg", QSize(), QIcon.Mode.Normal, QIcon.State.Off)
         SessionInfoDialog.setWindowIcon(icon)
@@ -155,7 +155,7 @@ class Ui_SessionInfoDialog(object):
         self.info_card_layout = QVBoxLayout(self.info_card)
         self.info_card_layout.setSpacing(12)
         self.info_card_layout.setObjectName(u"info_card_layout")
-        self.info_card_layout.setContentsMargins(16, 14, 16, 14)
+        self.info_card_layout.setContentsMargins(18, 14, 18, 16)
         self.info_heading_label = QLabel(self.info_card)
         self.info_heading_label.setObjectName(u"info_heading_label")
 
@@ -163,11 +163,14 @@ class Ui_SessionInfoDialog(object):
 
         self.info_form = QFormLayout()
         self.info_form.setObjectName(u"info_form")
-        self.info_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignTrailing|Qt.AlignmentFlag.AlignVCenter)
-        self.info_form.setHorizontalSpacing(12)
-        self.info_form.setVerticalSpacing(9)
+        self.info_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
+        self.info_form.setHorizontalSpacing(14)
+        self.info_form.setVerticalSpacing(10)
+        self.info_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.label_2 = QLabel(self.info_card)
         self.label_2.setObjectName(u"label_2")
+        self.label_2.setMinimumSize(QSize(106, 0))
+        self.label_2.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.info_form.setWidget(0, QFormLayout.ItemRole.LabelRole, self.label_2)
 
@@ -179,6 +182,8 @@ class Ui_SessionInfoDialog(object):
 
         self.label_3 = QLabel(self.info_card)
         self.label_3.setObjectName(u"label_3")
+        self.label_3.setMinimumSize(QSize(106, 0))
+        self.label_3.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.info_form.setWidget(1, QFormLayout.ItemRole.LabelRole, self.label_3)
 
@@ -202,6 +207,8 @@ class Ui_SessionInfoDialog(object):
 
         self.label_6 = QLabel(self.info_card)
         self.label_6.setObjectName(u"label_6")
+        self.label_6.setMinimumSize(QSize(106, 0))
+        self.label_6.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.info_form.setWidget(2, QFormLayout.ItemRole.LabelRole, self.label_6)
 
@@ -213,6 +220,8 @@ class Ui_SessionInfoDialog(object):
 
         self.label_5 = QLabel(self.info_card)
         self.label_5.setObjectName(u"label_5")
+        self.label_5.setMinimumSize(QSize(106, 0))
+        self.label_5.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.info_form.setWidget(3, QFormLayout.ItemRole.LabelRole, self.label_5)
 
@@ -224,6 +233,8 @@ class Ui_SessionInfoDialog(object):
 
         self.label = QLabel(self.info_card)
         self.label.setObjectName(u"label")
+        self.label.setMinimumSize(QSize(106, 0))
+        self.label.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.info_form.setWidget(4, QFormLayout.ItemRole.LabelRole, self.label)
 
@@ -235,6 +246,8 @@ class Ui_SessionInfoDialog(object):
 
         self.label_4 = QLabel(self.info_card)
         self.label_4.setObjectName(u"label_4")
+        self.label_4.setMinimumSize(QSize(106, 0))
+        self.label_4.setAlignment(Qt.AlignmentFlag.AlignLeading|Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
 
         self.info_form.setWidget(5, QFormLayout.ItemRole.LabelRole, self.label_4)
 
@@ -305,32 +318,32 @@ class Ui_SessionInfoDialog(object):
         self.label_7.setProperty(u"role", QCoreApplication.translate("SessionInfoDialog", u"section-title", None))
         self.status_hint_label.setText(QCoreApplication.translate("SessionInfoDialog", u"No active session", None))
         self.status_hint_label.setProperty(u"role", QCoreApplication.translate("SessionInfoDialog", u"hint", None))
-        self.hours_caption.setText(QCoreApplication.translate("SessionInfoDialog", u"HOURS", None))
+        self.hours_caption.setText(QCoreApplication.translate("SessionInfoDialog", u"Hours", None))
         self.hours_caption.setProperty(u"role", QCoreApplication.translate("SessionInfoDialog", u"caption", None))
         self.countdown_sep.setText(QCoreApplication.translate("SessionInfoDialog", u":", None))
         self.countdown_sep.setProperty(u"role", QCoreApplication.translate("SessionInfoDialog", u"countdown-sep", None))
-        self.minutes_caption.setText(QCoreApplication.translate("SessionInfoDialog", u"MIN", None))
+        self.minutes_caption.setText(QCoreApplication.translate("SessionInfoDialog", u"Minutes", None))
         self.minutes_caption.setProperty(u"role", QCoreApplication.translate("SessionInfoDialog", u"caption", None))
         self.info_card.setProperty(u"role", QCoreApplication.translate("SessionInfoDialog", u"card", None))
-        self.info_heading_label.setText(QCoreApplication.translate("SessionInfoDialog", u"CONNECTION & BOOKING", None))
+        self.info_heading_label.setText(QCoreApplication.translate("SessionInfoDialog", u"Connection & Booking", None))
         self.info_heading_label.setProperty(u"role", QCoreApplication.translate("SessionInfoDialog", u"section-eyebrow", None))
         self.label_2.setText(QCoreApplication.translate("SessionInfoDialog", u"User", None))
-        self.label_2.setProperty(u"role", QCoreApplication.translate("SessionInfoDialog", u"hint", None))
+        self.label_2.setProperty(u"role", QCoreApplication.translate("SessionInfoDialog", u"field-label", None))
         self.label_3.setText(QCoreApplication.translate("SessionInfoDialog", u"Booking code", None))
-        self.label_3.setProperty(u"role", QCoreApplication.translate("SessionInfoDialog", u"hint", None))
+        self.label_3.setProperty(u"role", QCoreApplication.translate("SessionInfoDialog", u"field-label", None))
 #if QT_CONFIG(tooltip)
         self.copy_booking_btn.setToolTip(QCoreApplication.translate("SessionInfoDialog", u"Copy booking code to clipboard", None))
 #endif // QT_CONFIG(tooltip)
         self.copy_booking_btn.setText(QCoreApplication.translate("SessionInfoDialog", u"Copy", None))
         self.copy_booking_btn.setProperty(u"variant", QCoreApplication.translate("SessionInfoDialog", u"compact", None))
         self.label_6.setText(QCoreApplication.translate("SessionInfoDialog", u"Starts at", None))
-        self.label_6.setProperty(u"role", QCoreApplication.translate("SessionInfoDialog", u"hint", None))
+        self.label_6.setProperty(u"role", QCoreApplication.translate("SessionInfoDialog", u"field-label", None))
         self.label_5.setText(QCoreApplication.translate("SessionInfoDialog", u"Ends at", None))
-        self.label_5.setProperty(u"role", QCoreApplication.translate("SessionInfoDialog", u"hint", None))
+        self.label_5.setProperty(u"role", QCoreApplication.translate("SessionInfoDialog", u"field-label", None))
         self.label.setText(QCoreApplication.translate("SessionInfoDialog", u"Client host", None))
-        self.label.setProperty(u"role", QCoreApplication.translate("SessionInfoDialog", u"hint", None))
+        self.label.setProperty(u"role", QCoreApplication.translate("SessionInfoDialog", u"field-label", None))
         self.label_4.setText(QCoreApplication.translate("SessionInfoDialog", u"Client IP", None))
-        self.label_4.setProperty(u"role", QCoreApplication.translate("SessionInfoDialog", u"hint", None))
+        self.label_4.setProperty(u"role", QCoreApplication.translate("SessionInfoDialog", u"field-label", None))
         self.end_booking_btn.setText(QCoreApplication.translate("SessionInfoDialog", u"End Booking", None))
         self.end_booking_btn.setProperty(u"variant", QCoreApplication.translate("SessionInfoDialog", u"danger-outline", None))
         self.refresh_booking_btn.setText(QCoreApplication.translate("SessionInfoDialog", u"Refresh", None))

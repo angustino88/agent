@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'MainWindowGui.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.11.0
+## Created by: Qt User Interface Compiler version 6.12.0
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -332,17 +332,17 @@ class Ui_MainWindow(object):
         self.session_status_label.setText(QCoreApplication.translate("MainWindow", u"Idle", None))
         self.session_status_label.setProperty(u"role", QCoreApplication.translate("MainWindow", u"badge-text", None))
         self.card_divider.setProperty(u"role", QCoreApplication.translate("MainWindow", u"divider", None))
-        self.label.setText(QCoreApplication.translate("MainWindow", u"HOSTNAME", None))
+        self.label.setText(QCoreApplication.translate("MainWindow", u"Hostname", None))
         self.label.setProperty(u"role", QCoreApplication.translate("MainWindow", u"caption", None))
         self.computer_name_edit.setText(QCoreApplication.translate("MainWindow", u"-", None))
         self.computer_name_edit.setProperty(u"role", QCoreApplication.translate("MainWindow", u"flat-field", None))
         self.info_v_divider.setProperty(u"role", QCoreApplication.translate("MainWindow", u"v-divider", None))
-        self.label_2.setText(QCoreApplication.translate("MainWindow", u"IP ADDRESS", None))
+        self.label_2.setText(QCoreApplication.translate("MainWindow", u"IP Address", None))
         self.label_2.setProperty(u"role", QCoreApplication.translate("MainWindow", u"caption", None))
         self.computer_ip_edit.setText(QCoreApplication.translate("MainWindow", u"-", None))
         self.computer_ip_edit.setProperty(u"role", QCoreApplication.translate("MainWindow", u"flat-field", None))
-        self.actions_eyebrow.setText(QCoreApplication.translate("MainWindow", u"TOOLS", None))
-        self.actions_eyebrow.setProperty(u"role", QCoreApplication.translate("MainWindow", u"section-eyebrow", None))
+        self.actions_eyebrow.setText(QCoreApplication.translate("MainWindow", u"Tools", None))
+        self.actions_eyebrow.setProperty(u"role", QCoreApplication.translate("MainWindow", u"section-label", None))
 #if QT_CONFIG(tooltip)
         self.session_info_btn.setToolTip(QCoreApplication.translate("MainWindow", u"View active session and booking details", None))
 #endif // QT_CONFIG(tooltip)

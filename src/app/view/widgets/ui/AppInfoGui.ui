@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<?xml version='1.0' encoding='UTF-8'?>
 <ui version="4.0">
  <class>AppInfoDialog</class>
  <widget class="QDialog" name="AppInfoDialog">
@@ -6,14 +6,14 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>480</width>
-    <height>370</height>
+    <width>490</width>
+    <height>390</height>
    </rect>
   </property>
   <property name="minimumSize">
    <size>
-    <width>450</width>
-    <height>340</height>
+    <width>460</width>
+    <height>360</height>
    </size>
   </property>
   <property name="windowTitle">
@@ -155,21 +155,21 @@
          <number>12</number>
         </property>
         <property name="leftMargin">
-         <number>16</number>
+         <number>18</number>
         </property>
         <property name="topMargin">
          <number>14</number>
         </property>
         <property name="rightMargin">
-         <number>16</number>
+         <number>18</number>
         </property>
         <property name="bottomMargin">
-         <number>14</number>
+         <number>16</number>
         </property>
         <item>
          <widget class="QLabel" name="app_title_label">
           <property name="text">
-           <string>BUILD DETAILS</string>
+           <string>Build Details</string>
           </property>
           <property name="role" stdset="0">
            <string>section-eyebrow</string>
@@ -185,10 +185,10 @@
            <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignTop</set>
           </property>
           <property name="horizontalSpacing">
-           <number>24</number>
+           <number>18</number>
           </property>
           <property name="verticalSpacing">
-           <number>8</number>
+           <number>10</number>
           </property>
           <item row="0" column="0">
            <widget class="QLabel" name="label_build_mode">
@@ -197,6 +197,15 @@
             </property>
             <property name="role" stdset="0">
              <string>hint</string>
+            </property>
+            <property name="minimumSize">
+             <size>
+              <width>96</width>
+              <height>0</height>
+             </size>
+            </property>
+            <property name="alignment">
+             <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
             </property>
            </widget>
           </item>
@@ -218,6 +227,15 @@
             <property name="role" stdset="0">
              <string>hint</string>
             </property>
+            <property name="minimumSize">
+             <size>
+              <width>96</width>
+              <height>0</height>
+             </size>
+            </property>
+            <property name="alignment">
+             <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
+            </property>
            </widget>
           </item>
           <item row="1" column="1">
@@ -238,6 +256,15 @@
             <property name="role" stdset="0">
              <string>hint</string>
             </property>
+            <property name="minimumSize">
+             <size>
+              <width>96</width>
+              <height>0</height>
+             </size>
+            </property>
+            <property name="alignment">
+             <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
+            </property>
            </widget>
           </item>
           <item row="2" column="1">
@@ -257,6 +284,15 @@
             </property>
             <property name="role" stdset="0">
              <string>hint</string>
+            </property>
+            <property name="minimumSize">
+             <size>
+              <width>96</width>
+              <height>0</height>
+             </size>
+            </property>
+            <property name="alignment">
+             <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
             </property>
            </widget>
           </item>
@@ -281,6 +317,15 @@
             <property name="role" stdset="0">
              <string>hint</string>
             </property>
+            <property name="minimumSize">
+             <size>
+              <width>96</width>
+              <height>0</height>
+             </size>
+            </property>
+            <property name="alignment">
+             <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
+            </property>
            </widget>
           </item>
           <item row="4" column="1">
@@ -296,6 +341,9 @@
             </property>
            </widget>
           </item>
+          <property name="fieldGrowthPolicy">
+           <enum>QFormLayout::FieldGrowthPolicy::AllNonFixedFieldsGrow</enum>
+          </property>
          </layout>
         </item>
        </layout>
@@ -379,7 +427,7 @@
   <tabstop>copy_btn</tabstop>
  </tabstops>
  <resources>
-  <include location="../../../../qt_embedded/resources.qrc"/>
+  <include location="../../../../qt_embedded/resources.qrc" />
  </resources>
- <connections/>
+ <connections />
 </ui>
