@@ -34,6 +34,7 @@ from .models import (
     MonitoringPolicy,
     ObservationAck,
     SessionLogAck,
+    UserAccess,
     parse_datetime,
 )
 from .signing import AgentKey, new_nonce, request_message
@@ -50,6 +51,7 @@ PATH_BOOKING_CHECK_IN = "/agent/bookings/actions/check-in"
 PATH_BOOKING_COMPLETE = "/agent/bookings/actions/complete"
 PATH_BOOKING_EXTEND = "/agent/bookings/actions/extend"
 PATH_LICENSE_CHECKS = "/agent/license-checks"
+PATH_USER_ACCESS = "/agent/users/actions/check-access"
 CAPABILITY_LICENSE_CHECKS = "license_checks"
 
 _ERROR_BY_STATUS: dict[int, type[errors.AgentApiError]] = {
@@ -388,6 +390,13 @@ class AgentApiClient:
             ).data
             or {}
         )
+
+    # ------------------------------------------------------------------ people
+
+    def check_user_access(self, username: str) -> UserAccess:
+        """Whether ``username`` is a lab operator in Lab Mango (capability ``user_access``)."""
+        data = self.request("POST", PATH_USER_ACCESS, json_body={"username": username}).data or {}
+        return UserAccess.from_data(data, username)
 
     # ------------------------------------------------------------------ bookings
 

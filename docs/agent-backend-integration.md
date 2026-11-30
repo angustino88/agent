@@ -77,6 +77,7 @@ Redirects are never followed. Implementation: `src/core/agent_api/signing.py`, `
 | Live activity | `PUT /api/labs/lab-status/sku/{sku}` | `PATCH /agent/equipment/activity` on change and every 5 min (`ActivityCtrl`) |
 | Remote session log | `POST /api/labs/lab-sessions/log` | `POST /agent/session-logs` through a bounded on-disk outbox, retried with the same `event_key` (`RemoteSessionCtrl`) |
 | Booking login | `GET /api/labs/lab-bookings/code/{code}` + local checks | `validate` (read-only) → AD lookup → `check-in`, booking becomes `in_progress` (`LoginCtrl`) |
+| Operator screens | admin list from `/api/user-groups` | `POST /agent/users/actions/check-access` at login, cached 5 min; `login.admin_usernames` only when the backend cannot answer (`LoginCtrl._is_admin`, `BackendModel.lab_operator_status`) |
 | Booking follow-up | same GET every 5 min | `validate`; not eligible means the booking ended (`SessionTimer`) |
 | Extend booking | `PATCH /api/labs/lab-bookings/{id}` | `POST /agent/bookings/actions/extend` with readable refusal reasons (`BookingUpdateCtrl`) |
 | End booking | `PATCH ... status=done` | `POST /agent/bookings/actions/complete` |
@@ -85,9 +86,20 @@ Redirects are never followed. Implementation: `src/core/agent_api/signing.py`, `
 | License checks | — | `GET /agent/license-checks` with ETag, then each due run to `POST /agent/license-checks/{key}/actions/report` (`LicenseCollector`, `BackendModel`); the backend matches by license serial and updates expiry and version |
 | Backend available | `GET <backend root>` | `GET /agent/info` |
 
-The backend decides booking eligibility (approval, this computer's bench, time window) and answers
-every refusal identically, so the login screen cannot say *why* a code was refused. Bookings are
-identified by code only.
+The backend decides booking eligibility (approval, this computer's bench, time window). A backend
+with the `booking_refusal_reasons` capability says why it refuses a code (`refusal.code`:
+`not_found`, `computer_not_placed`, `wrong_computer`, `pending_approval`, `rejected`, `cancelled`,
+`completed`, `expired`, `not_started`, `check_in_window_closed`, `ended`); the login screen shows a
+matching hint (`BOOKING_REFUSAL_HINTS`), with the start time for `not_started`. Older backends send no
+reason and the screen keeps the generic message. Bookings are identified by code only.
+
+**Operator screens** (update check, Settings, Server config, Device monitor, Log check, Health check)
+follow the person's Lab Mango role: lab coordinators and administrators get them. The agent asks
+`POST /agent/users/actions/check-access` (capability `user_access`) at login and caches the answer for
+5 minutes. The local `login.admin_usernames` list decides only when the backend cannot answer: offline,
+not enrolled, an older backend, or a local account Lab Mango does not know (such as `adminlab`). A
+person Lab Mango knows but who is not an operator does not get the screens even if listed locally.
+This only enables screens on the computer; the backend checks every action itself.
 
 ### Device observations
 
@@ -117,7 +129,6 @@ Discovery rows never count as presence, reporting or alerts.
 | Computer information (OS, IP, disks, system info) | Not reported. Backend `PATCH /agent/equipment/state` is proposed only; re-add when it ships |
 | Storage quota upload | Still measured; written to `<sharing root>\.system\quota\quota_report.json` only |
 | USB filter list (`monitored_devices` JSON), audit events | Replaced by registered PnP IDs and expected devices |
-| Admin list from `/api/user-groups` | `login.admin_usernames` in `app_settings.yml` |
 | OTP via the backend's `/api/send-otp` | OTP is sent through the service gateway only |
 | Shared API key | Removed; the server URL comes from the enrolled identity |
 

@@ -21,7 +21,7 @@ except ImportError:
 
 from src.app.controller.login.login_event_monitor import LoginEventMonitor
 from src.app.model.config.task_schedule_config import TaskScheduleConfig
-from src.app.model.types.booking import Booking, parse_booking_code
+from src.app.model.types.booking import GENERIC_BOOKING_REFUSAL, Booking, BookingRefused, parse_booking_code
 from src.app.model.types.login_event import LoginEvent
 from src.app.model.types.login_info import LoginInfo
 from src.app.model.types.login_mode import LoginMode
@@ -114,7 +114,23 @@ class LoginCtrl(BaseController):
 
     @property
     def _admin_usernames(self) -> set[str]:
+        """Local fallback list: used only when Lab Mango cannot say whether the user is an operator."""
         return self._app_settings.admin_usernames
+
+    def _is_admin(self, username: str) -> bool:
+        """Operator screens follow the user's Lab Mango role (lab coordinator or administrator).
+
+        The local ``login.admin_usernames`` list decides only when the backend cannot answer: offline,
+        not enrolled, an older backend, or a local account Lab Mango does not know.
+        """
+        try:
+            from_backend = self._backend_model.lab_operator_status(username)
+        except Exception as e:  # never block a login on the role lookup
+            self._logger.warning(f"[Login] operator check failed for {username}: {e}")
+            from_backend = None
+        if from_backend is not None:
+            return from_backend
+        return username in self._admin_usernames
 
     def _lookup_user(self, username: str) -> UserAttributes:
         """Find the user in Active Directory (Windows) or NSS/SSSD (Linux); admins may log in without an entry."""
@@ -142,16 +158,16 @@ class LoginCtrl(BaseController):
 
     def _validate_booking(self, booking_code: str) -> Booking:
         """Read-only: the backend decides (approved, this computer's bench, inside the window) and
-        answers every refusal the same way, so no reason is available."""
+        says why it refuses (:class:`BookingRefused`, shown to the user as is)."""
         if len(booking_code) > 64:
             raise ValueError("Booking code is too long.")
         try:
             booking = self._backend_model.validate_booking(booking_code)
-        except (LookupError, ValidationFailed):
-            raise PermissionError(
-                "This booking code cannot be used on this computer now.\n"
-                "Check the code, that the booking is approved, and its start time."
-            ) from None
+        except BookingRefused as refused:
+            self._logger.info(f"[Login] booking {booking_code} refused: {refused.code or 'no reason given'}")
+            raise
+        except ValidationFailed:
+            raise PermissionError(GENERIC_BOOKING_REFUSAL) from None
         except BackendUnreachable:
             raise ConnectionError("The Lab Mango backend is unreachable.") from None
         if not booking.booked_for:
@@ -161,11 +177,14 @@ class LoginCtrl(BaseController):
     def _check_in(self, booking_code: str) -> Booking:
         try:
             return self._backend_model.check_in_booking(booking_code)
+        except BookingRefused as refused:
+            self._logger.info(f"[Login] check-in {booking_code} refused: {refused.code or 'no reason given'}")
+            raise
         except BackendUnreachable:
             raise ConnectionError("The Lab Mango backend is unreachable.") from None
 
     def _login_mode(self, username: str, has_booking: bool) -> LoginMode:
-        if username in self._admin_usernames:
+        if self._is_admin(username):
             return LoginMode.ADMIN_BOOKING if has_booking else LoginMode.ADMIN
         return LoginMode.USER_BOOKING if has_booking else LoginMode.TEMPORARY
 
@@ -269,7 +288,7 @@ class LoginCtrl(BaseController):
                 self._temporary_login_view.exec()
                 return
             # Offline: Lab Mango cannot send a code, so non-admin temporary login is accepted without one.
-            if user.username in self._admin_usernames:
+            if self._is_admin(user.username):
                 raise ConnectionError(
                     "Administrator login requires a reachable backend or service gateway to verify OTP."
                 )

@@ -15,7 +15,7 @@ from .identity import (
     default_agent_home,
     default_key_store,
 )
-from .models import ActivityReport, AgentInfo, BookingResult, MonitoringPolicy
+from .models import ActivityReport, AgentInfo, BookingResult, MonitoringPolicy, UserAccess
 from .outbox import SessionLogOutbox
 from .signing import AgentKey
 
@@ -32,6 +32,7 @@ __all__ = [
     "KeyringKeyStore",
     "MonitoringPolicy",
     "SessionLogOutbox",
+    "UserAccess",
     "canonical_agent_uid",
     "default_agent_home",
     "default_key_store",
