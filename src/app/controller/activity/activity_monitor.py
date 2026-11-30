@@ -106,9 +106,9 @@ class ActivityMonitor(QObject):
         if self._session is None:
             self._reset_idle()
             return ActivityStatus.FREE
-        if self._session.is_maintenance:
+        if self._session.is_admin_session:
             # An administrator without a booking is working on the computer: report what is observed
-            # (active) and do not count idle time. "Maintaining" is the backend's Downtime state, not ours.
+            # (active) and do not count idle time. Maintenance is the backend's Downtime state, not ours.
             self._reset_idle()
             return ActivityStatus.ACTIVE
         self._update_idle()

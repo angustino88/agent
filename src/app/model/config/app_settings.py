@@ -73,7 +73,7 @@ APP_SETTINGS_DEFAULT = {
             "DC=emea,DC=Company,DC=com",
         ],
     },
-    # Users who log in as administrators (maintenance) without a booking.
+    # Users who log in as administrators without a booking.
     "login": {
         "admin_usernames": ["adminlab"],
     },

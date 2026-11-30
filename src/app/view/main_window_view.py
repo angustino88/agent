@@ -86,9 +86,9 @@ class MainWindowView(QMainWindow, BaseView, metaclass=metaclass_factory(QMainWin
                 label.setText(f"{user} · {time_str}")
                 state = "error" if minutes_left <= 5 else ("warn" if minutes_left <= 10 else "ok")
             else:
-                mode = "Maintenance" if session.is_maintenance else ("Booked" if session.has_booking else "Temporary")
+                mode = "Admin" if session.is_admin_session else ("Booked" if session.has_booking else "Temporary")
                 label.setText(f"{user} · {mode}")
-                state = "info" if session.is_maintenance else "ok"
+                state = "info" if session.is_admin_session else "ok"
             dot.setProperty("state", state)
             self.ui.session_badge.setToolTip(f"Active session: {user}")
         _repolish(dot)

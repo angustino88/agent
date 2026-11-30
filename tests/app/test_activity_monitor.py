@@ -25,8 +25,8 @@ def env(monkeypatch):
     return monitor, clock, cursor, changes
 
 
-def session(maintenance=False):
-    return RemoteSession("pc", "tech", "ann", "Ann", "", "", is_maintenance=maintenance)
+def session(admin=False):
+    return RemoteSession("pc", "tech", "ann", "Ann", "", "", is_admin_session=admin)
 
 
 def test_no_session_is_free(env):
@@ -54,7 +54,7 @@ def test_idle_cursor_becomes_inactive_and_counts_inactive_time(env):
 def test_admin_session_without_booking_reports_active_never_maintaining(env):
     """Maintenance is a Downtime window in the backend; the agent reports only what it observes."""
     monitor, clock, _, changes = env
-    monitor.on_session_started(session(maintenance=True))
+    monitor.on_session_started(session(admin=True))
     monitor.run()
     assert changes == [(ActivityStatus.ACTIVE, 0)]
     for _ in range(120):  # a long idle spell never turns an administrator inactive
