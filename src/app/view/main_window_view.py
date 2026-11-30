@@ -1,4 +1,4 @@
-from PySide6.QtWidgets import QMainWindow, QMessageBox
+from PySide6.QtWidgets import QMainWindow
 
 from src.app.view.widgets.MainWindowGui import Ui_MainWindow
 from src.mvc.base_view import BaseView
@@ -108,18 +108,5 @@ class MainWindowView(QMainWindow, BaseView, metaclass=metaclass_factory(QMainWin
         self.activateWindow()
 
     def closeEvent(self, event):
-        if self.model.config_model.app_config.IS_DEVELOPMENT:
-            reply = QMessageBox.question(
-                self,
-                "Confirm Exit",
-                "Are you sure you want to exit Lab Mango Agent?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if reply == QMessageBox.StandardButton.Yes:
-                event.accept()
-            else:
-                event.ignore()
-        else:
-            event.ignore()
-            self.hide()
+        event.ignore()
+        self.hide()

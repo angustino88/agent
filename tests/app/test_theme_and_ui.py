@@ -175,3 +175,98 @@ def test_ui_dispatcher_invokes_callback(qapp):
     dispatcher.invoke(lambda: results.append("ran"))
     qapp.processEvents()
     assert results == ["ran"]
+
+
+def test_main_window_has_no_quit_action_and_close_event_always_hides_to_tray(qapp):
+    from types import SimpleNamespace
+
+    from PySide6.QtGui import QCloseEvent
+
+    from src.app.view.main_window_view import MainWindowView
+
+    window = MainWindowView()
+    window._view = SimpleNamespace(logger=None)
+    assert not hasattr(window.ui, "quit_action")
+    assert not hasattr(window.ui, "menuFile")
+    all_action_texts = [
+        act.text().strip().lower() for menu in window.menuBar().findChildren(QtWidgets.QMenu) for act in menu.actions()
+    ]
+    assert not any(label in ("quit", "exit") for label in all_action_texts)
+
+    window.show()
+    qapp.processEvents()
+    assert window.isVisible()
+
+    event = QCloseEvent()
+    window.closeEvent(event)
+    assert not event.isAccepted()
+    assert not window.isVisible()
+
+
+def test_systray_controller_has_no_quit_or_exit_menu_action(qapp, monkeypatch):
+    from types import SimpleNamespace
+
+    from src.app.controller.systray import systray_ctrl as systray_mod
+    from src.app.view.main_window_view import MainWindowView
+
+    added_labels: list[str] = []
+
+    class _FakeTray:
+        IconActivateReason = systray_mod.SystemTray.IconActivateReason
+
+        def __init__(self):
+            self.tray = None
+
+        def set_tooltip(self, _tooltip):
+            pass
+
+        def set_icon(self, _icon):
+            pass
+
+        def add_menu_action(self, label, _callback):
+            added_labels.append(label)
+
+        def add_icon_action(self, _reason, _callback):
+            pass
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(systray_mod, "SystemTray", _FakeTray)
+
+    window = MainWindowView()
+    window._view = SimpleNamespace(logger=None)
+
+    ctrl = systray_mod.SystrayCtrl()
+    ctrl._model = SimpleNamespace(
+        config_model=SimpleNamespace(
+            app_config=SimpleNamespace(
+                SYS_TRAY_ENABLED=True,
+                APP_DISPLAY_NAME="Lab Mango",
+                APP_ICON="",
+            )
+        )
+    )
+    ctrl._view = SimpleNamespace(
+        main_window_view=window,
+        session_info_view=SimpleNamespace(show_dialog=lambda: None),
+    )
+    ctrl.bus_subscribe = lambda _topic, _cb: None
+
+    ctrl.init()
+    assert added_labels == ["Open Lab Mango", "Session Info"]
+    assert not any("quit" in label.lower() or "exit" in label.lower() for label in added_labels)
+    assert not hasattr(ctrl, "_quit_application")
+
+
+def test_app_starts_hidden_in_system_tray_by_default():
+    from types import SimpleNamespace
+
+    from src.main import _should_start_in_tray
+
+    tray_on = SimpleNamespace(SYS_TRAY_ENABLED=True)
+    tray_off = SimpleNamespace(SYS_TRAY_ENABLED=False)
+
+    assert _should_start_in_tray(tray_on, ["LabMango.exe"]) is True
+    assert _should_start_in_tray(tray_on, ["LabMango.exe", "--show"]) is False
+    assert _should_start_in_tray(tray_off, ["LabMango.exe"]) is False

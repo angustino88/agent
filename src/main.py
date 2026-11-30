@@ -99,6 +99,11 @@ def _install_crash_hooks(logger_getter) -> None:
     threading.excepthook = _thread_hook
 
 
+def _should_start_in_tray(app_config, sys_argv: list[str]) -> bool:
+    """Return True when the desktop app should start hidden in the background/system tray."""
+    return bool(getattr(app_config, "SYS_TRAY_ENABLED", True)) and "--show" not in sys_argv
+
+
 class LabMangoApp(QApplication):
     def __init__(self, sys_argv):
         super().__init__(sys_argv)
@@ -108,8 +113,10 @@ class LabMangoApp(QApplication):
         self.controller = self.router.resolve(route_name)
         _install_crash_hooks(self._system_logger)
         self._install_signal_handlers()
+        self.setQuitOnLastWindowClosed(False)
         self.aboutToQuit.connect(self._on_about_to_quit)
-        self.controller.view.main_window_view.show()
+        if not _should_start_in_tray(self.controller.model.config_model.app_config, sys_argv):
+            self.controller.view.main_window_view.show()
 
     def _system_logger(self):
         try:
