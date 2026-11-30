@@ -136,7 +136,7 @@ class SessionLogAck:
 class ActivityReport:
     """Live activity of this computer. Only set fields are sent (``None`` = unchanged)."""
 
-    status: Optional[str] = None  # offline | free | active | inactive | maintaining
+    status: Optional[str] = None  # offline | free | active | inactive (never maintaining: that is Downtime)
     remote_user: Optional[str] = None
     remote_user_display_name: Optional[str] = None
     remote_computer: Optional[str] = None

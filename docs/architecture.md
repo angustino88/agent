@@ -72,7 +72,7 @@ tests/                    pytest: agent_api, runtime, monitoring, licensing, app
 
 | Agent | Backend | Notes |
 |---|---|---|
-| `ActivityStatus` (`offline, free, active, inactive, maintaining`) | `ComputingActivityStatus` | Live activity; separate from booking status |
+| `ActivityStatus` (`offline, free, active, inactive`) | `ComputingActivityStatus` | Live activity; separate from booking status. The backend adds `maintaining` from Downtime; the agent never reports it |
 | `BookingStatus` (`reserved, in_progress, completed, cancelled, expired`) | `BookingStatus` | |
 | `Booking.booking_code`, `booked_for`, `starts_at`, `ends_at` | same names in `/agent/bookings/actions/*` | |
 | `RemoteSession` | remote session (`AgentSessionLogReport`) | One login, login → logout |

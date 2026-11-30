@@ -51,8 +51,15 @@ def test_idle_cursor_becomes_inactive_and_counts_inactive_time(env):
     assert changes[-1][0] is ActivityStatus.ACTIVE
 
 
-def test_admin_maintenance_session_is_maintaining(env):
-    monitor, _, _, changes = env
+def test_admin_session_without_booking_reports_active_never_maintaining(env):
+    """Maintenance is a Downtime window in the backend; the agent reports only what it observes."""
+    monitor, clock, _, changes = env
     monitor.on_session_started(session(maintenance=True))
     monitor.run()
-    assert changes == [(ActivityStatus.MAINTAINING, 0)]
+    assert changes == [(ActivityStatus.ACTIVE, 0)]
+    for _ in range(120):  # a long idle spell never turns an administrator inactive
+        clock.now += 1
+        monitor.run()
+    assert {status for status, _ in changes} == {ActivityStatus.ACTIVE}
+    assert monitor.inactive_seconds_total == 0
+    assert "maintaining" not in {member.value for member in ActivityStatus}
