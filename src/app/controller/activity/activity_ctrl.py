@@ -68,6 +68,16 @@ class ActivityCtrl(BaseController):
     def _report(self, status: ActivityStatus, session: RemoteSession | None) -> None:
         self._backend_model.report_activity(status, session)
 
+    def teardown(self) -> None:
+        """Report offline status best-effort on graceful application exit."""
+        try:
+            if hasattr(self, "_backend_model") and self._backend_model is not None and self._backend_model.is_enrolled:
+                self._backend_model.report_activity(ActivityStatus.OFFLINE, None)
+        except Exception as e:
+            if hasattr(self, "_logger") and self._logger is not None:
+                self._logger.warning(f"[Activity] Shutdown offline report failed: {e}")
+        super().teardown()
+
     # ------------------------------------------------------------------ scheduled
 
     @task(schedule=TaskScheduleConfig.ACTIVITY_MONITOR, heavy=True)

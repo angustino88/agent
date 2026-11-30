@@ -16,7 +16,7 @@ from .identity import (
     default_key_store,
 )
 from .models import ActivityReport, AgentInfo, BookingResult, MonitoringPolicy, UserAccess
-from .outbox import SessionLogOutbox
+from .outbox import LicenseReportOutbox, SessionLogOutbox
 from .signing import AgentKey
 
 __all__ = [
@@ -30,6 +30,7 @@ __all__ = [
     "FileKeyStore",
     "IdentityStore",
     "KeyringKeyStore",
+    "LicenseReportOutbox",
     "MonitoringPolicy",
     "SessionLogOutbox",
     "UserAccess",

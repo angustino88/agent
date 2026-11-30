@@ -14,6 +14,9 @@ class TaskScheduleConfig:
     LICENSE_CHECKS = Schedule(
         type="interval", every=15, unit="minutes", run_at_start=True
     )  # each check has its own interval
+    COMPUTER_STATE_SYNC = Schedule(
+        type="interval", every=5, unit="minutes", run_at_start=True
+    )  # OS, IP, disk usage and system info (coalesced by fingerprint)
 
     # Service gateway
     GATEWAY_TOKEN_REFRESH = Schedule(type="interval", every=30, unit="minutes")

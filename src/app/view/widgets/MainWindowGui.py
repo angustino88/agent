@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'MainWindowGui.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.12.0
+## Created by: Qt User Interface Compiler version 6.11.0
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -38,8 +38,6 @@ class Ui_MainWindow(object):
         self.about_app_action.setObjectName(u"about_app_action")
         self.user_manual_action = QAction(MainWindow)
         self.user_manual_action.setObjectName(u"user_manual_action")
-        self.quit_action = QAction(MainWindow)
-        self.quit_action.setObjectName(u"quit_action")
         self.centralwidget = QWidget(MainWindow)
         self.centralwidget.setObjectName(u"centralwidget")
         self.outer_layout = QVBoxLayout(self.centralwidget)
@@ -289,8 +287,6 @@ class Ui_MainWindow(object):
         self.menubar = QMenuBar(MainWindow)
         self.menubar.setObjectName(u"menubar")
         self.menubar.setGeometry(QRect(0, 0, 580, 26))
-        self.menuFile = QMenu(self.menubar)
-        self.menuFile.setObjectName(u"menuFile")
         self.menuHelp = QMenu(self.menubar)
         self.menuHelp.setObjectName(u"menuHelp")
         MainWindow.setMenuBar(self.menubar)
@@ -300,9 +296,7 @@ class Ui_MainWindow(object):
         QWidget.setTabOrder(self.server_config_btn, self.log_check_btn)
         QWidget.setTabOrder(self.log_check_btn, self.settings_btn)
 
-        self.menubar.addAction(self.menuFile.menuAction())
         self.menubar.addAction(self.menuHelp.menuAction())
-        self.menuFile.addAction(self.quit_action)
         self.menuHelp.addAction(self.user_manual_action)
         self.menuHelp.addSeparator()
         self.menuHelp.addAction(self.check_update_action)
@@ -318,10 +312,6 @@ class Ui_MainWindow(object):
         self.check_update_action.setText(QCoreApplication.translate("MainWindow", u"Check for Updates...", None))
         self.about_app_action.setText(QCoreApplication.translate("MainWindow", u"About Lab Mango", None))
         self.user_manual_action.setText(QCoreApplication.translate("MainWindow", u"User Manual", None))
-        self.quit_action.setText(QCoreApplication.translate("MainWindow", u"Quit", None))
-#if QT_CONFIG(shortcut)
-        self.quit_action.setShortcut(QCoreApplication.translate("MainWindow", u"Ctrl+Q", None))
-#endif // QT_CONFIG(shortcut)
         self.workstation_card.setProperty(u"role", QCoreApplication.translate("MainWindow", u"card", None))
         self.workstation_title_label.setText(QCoreApplication.translate("MainWindow", u"Lab Workstation", None))
         self.workstation_title_label.setProperty(u"role", QCoreApplication.translate("MainWindow", u"dialog-title", None))
@@ -381,7 +371,6 @@ class Ui_MainWindow(object):
         self.backend_status_label.setProperty(u"role", QCoreApplication.translate("MainWindow", u"footer-text", None))
         self.version_label.setText("")
         self.version_label.setProperty(u"role", QCoreApplication.translate("MainWindow", u"footer-text", None))
-        self.menuFile.setTitle(QCoreApplication.translate("MainWindow", u"File", None))
         self.menuHelp.setTitle(QCoreApplication.translate("MainWindow", u"Help", None))
     # retranslateUi
 

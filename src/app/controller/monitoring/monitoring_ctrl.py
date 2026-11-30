@@ -1,5 +1,5 @@
-"""Background monitoring: expected devices by PnP ID (reported to the backend), license checks and
-shared-drive storage quota (local report)."""
+"""Background monitoring: expected devices by PnP ID, computer state snapshot (OS, IP, disks,
+system info), license checks and shared-drive storage quota (local report + backend upload)."""
 
 from __future__ import annotations
 
@@ -7,11 +7,18 @@ from datetime import datetime
 from typing import Optional
 
 from src.app.controller.monitoring.license_collector import LicenseCollector, warning_text
-from src.app.controller.monitoring.storage_quota_monitor import StorageQuotaMonitor
 from src.app.controller.monitoring.pnp_device_collector import PnpDeviceCollector
+from src.app.controller.monitoring.storage_quota_monitor import StorageQuotaMonitor
 from src.app.model.config.task_schedule_config import TaskScheduleConfig
 from src.core.agent_api import errors as agent_errors
-from src.core.monitoring import DISCOVERY_COLLECTOR_KEY, PNP_COLLECTOR_KEY, DeviceObservationReporter, WatchList
+from src.core.agent_api.client import CAPABILITY_COMPUTING_PROFILE
+from src.core.monitoring import (
+    DISCOVERY_COLLECTOR_KEY,
+    PNP_COLLECTOR_KEY,
+    ComputingProfileReporter,
+    DeviceObservationReporter,
+    WatchList,
+)
 from src.mvc.base_controller import BaseController
 from src.mvc.task_schedule import task
 
@@ -24,6 +31,7 @@ class MonitoringCtrl(BaseController):
         self._device_collector: Optional[PnpDeviceCollector] = None
         self._storage_quota_monitor: Optional[StorageQuotaMonitor] = None
         self._license_collector: Optional[LicenseCollector] = None
+        self._state_reporter: Optional[ComputingProfileReporter] = None
 
     def init(self):
         if self._initialized:
@@ -33,14 +41,21 @@ class MonitoringCtrl(BaseController):
         user_quota_config = self.model.config_model.user_quota_config
         self._logger = self.model.logging_model.system_logger
         self._backend_model = self.model.backend_model
+        self._computer_model = self.model.computer_model
 
         self._storage_quota_monitor = StorageQuotaMonitor(
             app_settings.sharing_root_dir,
             app_config.USER_STORAGE_INFO_FILE,
             default_quota_gb=user_quota_config.default_quota,
             user_quotas_gb=user_quota_config.user_quotas,
+            backend_model=self._backend_model,
         )
         self._storage_quota_monitor.exception.connect(self._log_exception)
+
+        self._state_reporter = ComputingProfileReporter(
+            collector=self._computer_model.get_computing_profile,
+            logger=self._logger,
+        )
 
         self._device_reporter = self._backend_model.device_observation_reporter(PNP_COLLECTOR_KEY)
         self._discovery_reporter = self._backend_model.device_observation_reporter(DISCOVERY_COLLECTOR_KEY)
@@ -85,6 +100,18 @@ class MonitoringCtrl(BaseController):
                 self._logger.info("[Devices] Collector stopped")
         except Exception as e:
             self._logger.exception(f"[Monitoring] Shutdown error: {e}")
+
+    @task(schedule=TaskScheduleConfig.COMPUTER_STATE_SYNC, heavy=True)
+    def sync_computer_state(self):
+        """Report OS, IP address, disk usage and hardware/system info (coalesced by fingerprint)."""
+        if not self._initialized or self._state_reporter is None or not self._backend_model.is_enrolled:
+            return
+        if not self._backend_model.supports(CAPABILITY_COMPUTING_PROFILE):
+            return
+        try:
+            self._state_reporter.report_if_due(self._backend_model.client)
+        except agent_errors.AgentApiError as e:
+            self._logger.warning(f"[Monitoring] Computing profile report failed: {e}")
 
     @task(schedule=TaskScheduleConfig.MONITORING_POLICY_SYNC, heavy=True)
     def sync_monitoring_policy(self):
@@ -148,3 +175,7 @@ class MonitoringCtrl(BaseController):
     @property
     def storage_quota_monitor(self) -> Optional[StorageQuotaMonitor]:
         return self._storage_quota_monitor
+
+    @property
+    def state_reporter(self) -> Optional[ComputingProfileReporter]:
+        return self._state_reporter

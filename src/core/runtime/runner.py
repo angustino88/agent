@@ -4,10 +4,12 @@ Modeled after self-hosted agent runners (GitHub Actions Runner, Buildkite Agent)
 - Runs Qt-free on Windows, Linux, and macOS (foreground or under an OS service manager).
 - Acquires an exclusive single-instance lockfile (``runner.lock``) per agent home.
 - Handles ``SIGINT`` / ``SIGTERM`` (and Windows ``SIGBREAK``) with immediate wake-up and graceful
-  outbox drain before exit.
-- Schedules heartbeat + outbox flush, monitoring policy sync (ETag), and optional license checks
-  using monotonic deadlines, fleet jitter, bounded exponential backoff, ``Retry-After`` precedence,
-  and an auth-revocation circuit breaker.
+  outbox drain + ``offline`` activity report before exit.
+- Schedules heartbeat (with ``agent_version``) + outbox flushes (session logs & durable license
+  reports), equipment state snapshot (OS, IP, disk usage, system info), live activity keep-alive,
+  monitoring policy sync (ETag) + PnP/USB device observations, and optional license checks using
+  monotonic deadlines, fleet jitter, bounded exponential backoff, ``Retry-After`` precedence, and
+  an auth-revocation circuit breaker.
 - Persists non-secret operational telemetry atomically to ``runtime_state.json``.
 """
 
@@ -25,16 +27,34 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
 from ..agent_api import (
+    ActivityReport,
     AgentApiClient,
     AgentIdentity,
     IdentityStore,
+    LicenseReportOutbox,
     SessionLogOutbox,
     errors,
     load_credentials,
 )
-from ..agent_api.client import CAPABILITY_LICENSE_CHECKS
+from ..agent_api.client import (
+    CAPABILITY_ACTIVITY,
+    CAPABILITY_COMPUTING_PROFILE,
+    CAPABILITY_DEVICE_OBSERVATIONS,
+    CAPABILITY_LICENSE_CHECKS,
+)
 from ..licensing import CheckResult, CheckStatus, SafetyPolicy, parse_checks, preset_executables, result_body, run_check
+from ..licensing.checks import KEY_PATTERN
 from ..licensing.probes import default_allowed_roots
+from ..monitoring import (
+    PNP_COLLECTOR_KEY,
+    ComputingProfileReporter,
+    DeviceObservationReporter,
+    ObservedDevice,
+    WatchList,
+    collect_computing_profile,
+    pnp_device,
+    scan_sysfs_usb,
+)
 from .backoff import FailureTracker, RetryPolicy, jittered_interval
 from .lock import ProcessLock
 from .state import RunnerLifecycleState, RuntimeState, RuntimeStateStore
@@ -56,15 +76,43 @@ def compute_clock_skew_seconds(server_time: Optional[datetime], *, now: Optional
     return round(local_ts - server_utc.timestamp(), 2)
 
 
+def _scan_pnp_devices() -> dict[str, ObservedDevice]:
+    """Cross-platform PnP / USB device scan (WMI on Windows, sysfs on Linux)."""
+    if os.name == "nt":
+        try:
+            import pythoncom  # type: ignore[import-not-found]
+            import wmi  # type: ignore[import-not-found]
+        except ImportError:
+            return {}
+        pythoncom.CoInitialize()
+        try:
+            conn = wmi.WMI()
+            found: dict[str, ObservedDevice] = {}
+            for entity in conn.Win32_PnPEntity():
+                device = pnp_device(getattr(entity, "PNPDeviceID", "") or "", getattr(entity, "Name", "") or "")
+                if device is not None:
+                    found[device.observation_key] = device
+            return found
+        finally:
+            pythoncom.CoUninitialize()
+    return scan_sysfs_usb()
+
+
 @dataclass(frozen=True)
 class RunnerConfig:
     heartbeat_interval_s: float = 60.0
     policy_interval_s: float = 120.0
+    device_scan_interval_s: float = 30.0
+    state_interval_s: float = 300.0
+    activity_interval_s: float = 300.0
     license_interval_s: float = 900.0
     unenrolled_poll_interval_s: float = 30.0
     jitter_ratio: float = 0.15
     shutdown_drain_timeout_s: float = 5.0
     enable_license_checks: bool = True
+    enable_state_reporting: bool = True
+    enable_device_observations: bool = True
+    enable_activity_reporting: bool = True
     use_lock: bool = True
     mode: str = "daemon"
     agent_version: str = "0.0.0"
@@ -78,6 +126,9 @@ class CycleSummary:
     session_logs_sent: int = 0
     policy_synced: bool = False
     license_checks_run: int = 0
+    state_reported: bool = False
+    devices_reported: bool = False
+    activity_reported: bool = False
     clock_skew_seconds: Optional[float] = None
     error: Optional[str] = None
 
@@ -93,6 +144,8 @@ class AgentRunner:
         logger: Optional[logging.Logger] = None,
         client_factory: Callable[..., AgentApiClient] = AgentApiClient,
         license_runner: Callable[[Any, SafetyPolicy], CheckResult] = run_check,
+        state_collector: Optional[Callable[[], dict[str, Any]]] = None,
+        device_scanner: Optional[Callable[[], dict[str, ObservedDevice]]] = None,
         clock: Callable[[], float] = time.time,
         monotonic: Callable[[], float] = time.monotonic,
     ):
@@ -101,6 +154,8 @@ class AgentRunner:
         self._logger = logger or logging.getLogger("labmango.runner")
         self._client_factory = client_factory
         self._license_runner = license_runner
+        self._state_collector = state_collector
+        self._device_scanner = device_scanner or _scan_pnp_devices
         self._clock = clock
         self._monotonic = monotonic
 
@@ -108,6 +163,7 @@ class AgentRunner:
         self._reload_event = threading.Event()
         self._state_store = RuntimeStateStore(store.directory)
         self._outbox = SessionLogOutbox(store.directory / "session_log_outbox.json", logger=self._logger)
+        self._license_outbox = LicenseReportOutbox(store.directory / "license_report_outbox.json", logger=self._logger)
         self._lock = ProcessLock(
             store.directory / "runner.lock",
             mode=self._config.mode,
@@ -118,14 +174,19 @@ class AgentRunner:
         self._identity: Optional[AgentIdentity] = None
         self._capabilities: tuple[str, ...] = ()
         self._policy_etag = ""
+        self._watch_list: Optional[WatchList] = None
+        self._device_reporter: Optional[DeviceObservationReporter] = None
+        self._state_reporter: Optional[ComputingProfileReporter] = None
         self._license_etag = ""
         self._license_checks: list[Any] = []
         self._license_last_run: dict[str, datetime] = {}
         self._last_license_sequence = 0
-        self._pending_license_reports: dict[str, tuple[str, dict]] = {}
 
         self._heartbeat_tracker = FailureTracker(self._config.retry_policy)
         self._policy_tracker = FailureTracker(self._config.retry_policy)
+        self._state_tracker = FailureTracker(self._config.retry_policy)
+        self._activity_tracker = FailureTracker(self._config.retry_policy)
+        self._device_tracker = FailureTracker(self._config.retry_policy)
         self._license_tracker = FailureTracker(self._config.retry_policy)
 
         self._state = RuntimeState(
@@ -216,6 +277,8 @@ class AgentRunner:
             except Exception:
                 pass
             self._client = None
+        self._device_reporter = None
+        self._state_reporter = None
 
     def reload_identity(self) -> bool:
         """Load credentials from :class:`IdentityStore`; returns True when usable."""
@@ -226,6 +289,7 @@ class AgentRunner:
             self._identity = None
             self._capabilities = ()
             self._policy_etag = ""
+            self._watch_list = None
             self._license_etag = ""
             self._license_checks = []
             if identity is not None and identity.is_enrolled and key is None:
@@ -250,6 +314,7 @@ class AgentRunner:
         ):
             return True
 
+        previous_uid = self._identity.agent_uid if self._identity is not None else None
         self._close_client()
         verify = identity.extra.get("tls_verify", True)
         self._client = self._client_factory(
@@ -264,7 +329,28 @@ class AgentRunner:
         self._identity = identity
         self._capabilities = ()
         self._policy_etag = ""
+        self._watch_list = None
         self._license_etag = ""
+        if previous_uid and previous_uid != identity.agent_uid:
+            self._license_outbox.clear()
+        self._device_reporter = DeviceObservationReporter(
+            self._client,
+            self._store.directory / f"observations_{PNP_COLLECTOR_KEY}.json",
+            collector_key=PNP_COLLECTOR_KEY,
+            logger=self._logger,
+            clock=self._clock,
+        )
+        collector = self._state_collector or (
+            lambda: collect_computing_profile(
+                agent_version=self._config.agent_version,
+                backend_url=identity.backend_url,
+            )
+        )
+        self._state_reporter = ComputingProfileReporter(
+            collector=collector,
+            clock=self._monotonic,
+            logger=self._logger,
+        )
         self._logger.info(
             "[Runner] Loaded identity agent_uid=%s backend=%s key_storage=%s",
             identity.agent_uid,
@@ -309,7 +395,7 @@ class AgentRunner:
         if self._client is None:
             return False, self._config.unenrolled_poll_interval_s, 0, "not enrolled"
         try:
-            self._client.heartbeat()
+            self._client.heartbeat(agent_version=self._config.agent_version)
         except errors.Unauthenticated as error:
             delay = self._heartbeat_tracker.record_failure(str(error), is_auth_error=True)
             if self._heartbeat_tracker.is_auth_tripped:
@@ -361,18 +447,60 @@ class AgentRunner:
         next_delay = jittered_interval(self._config.heartbeat_interval_s, jitter_ratio=self._config.jitter_ratio)
         return True, next_delay, sent, None
 
+    def _run_state_sync(self) -> tuple[bool, float]:
+        if self._client is None or self._state_reporter is None or not self._config.enable_state_reporting:
+            return False, self._config.state_interval_s
+        if CAPABILITY_COMPUTING_PROFILE not in self._capabilities:
+            return False, jittered_interval(self._config.state_interval_s, jitter_ratio=self._config.jitter_ratio)
+        try:
+            sent = self._state_reporter.report_if_due(self._client)
+            self._state_tracker.record_success()
+            return sent, jittered_interval(self._config.state_interval_s, jitter_ratio=self._config.jitter_ratio)
+        except errors.AgentApiError as error:
+            delay = self._state_tracker.record_failure(
+                str(error),
+                is_auth_error=isinstance(error, errors.Unauthenticated),
+                retry_after=error.retry_after,
+            )
+            self._logger.warning("[Runner] Computing profile report failed (retry in %.1fs): %s", delay, error)
+            return False, delay
+
+    def _run_activity_sync(self) -> tuple[bool, float]:
+        if self._client is None or not self._config.enable_activity_reporting:
+            return False, self._config.activity_interval_s
+        if CAPABILITY_ACTIVITY not in self._capabilities:
+            return False, jittered_interval(self._config.activity_interval_s, jitter_ratio=self._config.jitter_ratio)
+        try:
+            self._client.report_activity(ActivityReport(status="free"))
+            self._activity_tracker.record_success()
+            return True, jittered_interval(self._config.activity_interval_s, jitter_ratio=self._config.jitter_ratio)
+        except errors.AgentApiError as error:
+            delay = self._activity_tracker.record_failure(
+                str(error),
+                is_auth_error=isinstance(error, errors.Unauthenticated),
+                retry_after=error.retry_after,
+            )
+            self._logger.warning("[Runner] Activity report failed (retry in %.1fs): %s", delay, error)
+            return False, delay
+
     def _run_policy_sync(self) -> tuple[bool, float]:
         if self._client is None:
             return False, self._config.unenrolled_poll_interval_s
         try:
-            policy = self._client.get_monitoring_policy(self._policy_etag)
-            if policy is not None:
+            if self._device_reporter is not None:
+                policy = self._device_reporter.refresh_policy()
                 self._policy_etag = policy.etag
-                self._logger.info(
-                    "[Runner] Monitoring policy updated generation=%s expected_devices=%d",
-                    policy.generation_key,
-                    len(policy.expected_devices),
-                )
+                self._watch_list = WatchList.from_policy(policy.expected_devices)
+            else:
+                policy = self._client.get_monitoring_policy(self._policy_etag)
+                if policy is not None:
+                    self._policy_etag = policy.etag
+                    self._watch_list = WatchList.from_policy(policy.expected_devices)
+                    self._logger.info(
+                        "[Runner] Monitoring policy updated generation=%s expected_devices=%d",
+                        policy.generation_key,
+                        len(policy.expected_devices),
+                    )
             self._policy_tracker.record_success()
             self._persist_state(last_policy_sync_at=self._now_iso())
             return True, jittered_interval(self._config.policy_interval_s, jitter_ratio=self._config.jitter_ratio)
@@ -384,6 +512,36 @@ class AgentRunner:
             )
             self._logger.warning("[Runner] Monitoring policy sync failed (retry in %.1fs): %s", delay, error)
             return False, delay
+
+    def _run_device_scan(self) -> tuple[bool, float]:
+        if (
+            self._client is None
+            or self._device_reporter is None
+            or not self._config.enable_device_observations
+            or CAPABILITY_DEVICE_OBSERVATIONS not in self._capabilities
+        ):
+            return False, jittered_interval(self._config.device_scan_interval_s, jitter_ratio=self._config.jitter_ratio)
+        if self._watch_list is None:
+            return False, jittered_interval(self._config.device_scan_interval_s, jitter_ratio=self._config.jitter_ratio)
+        try:
+            found = self._device_scanner()
+            watched = self._watch_list.select(found.values())
+            ack = self._device_reporter.report(watched)
+            self._device_tracker.record_success()
+            return ack is not None, jittered_interval(
+                self._config.device_scan_interval_s, jitter_ratio=self._config.jitter_ratio
+            )
+        except errors.AgentApiError as error:
+            delay = self._device_tracker.record_failure(
+                str(error),
+                is_auth_error=isinstance(error, errors.Unauthenticated),
+                retry_after=error.retry_after,
+            )
+            self._logger.warning("[Runner] Device observation report failed (retry in %.1fs): %s", delay, error)
+            return False, delay
+        except Exception as error:
+            self._logger.warning("[Runner] Device scan failed: %s", error)
+            return False, jittered_interval(self._config.device_scan_interval_s, jitter_ratio=self._config.jitter_ratio)
 
     def _safety_policy(self) -> SafetyPolicy:
         verify = self._identity.extra.get("tls_verify", True) if self._identity else True
@@ -399,14 +557,35 @@ class AgentRunner:
         if CAPABILITY_LICENSE_CHECKS not in self._capabilities:
             return 0, jittered_interval(self._config.license_interval_s, jitter_ratio=self._config.jitter_ratio)
 
+        now_dt = datetime.fromtimestamp(self._clock(), tz=timezone.utc)
         try:
             items, new_etag = self._client.get_license_checks(self._license_etag)
             if items is not None:
                 checks, rejected = parse_checks(items)
                 self._license_checks = checks
                 self._license_etag = new_etag
+                revisions = {item.get("key"): item.get("revision") for item in items if isinstance(item, dict)}
                 for key, reason in rejected.items():
                     self._logger.warning("[Runner] License check '%s' rejected: %s", key, reason)
+                    revision = revisions.get(key)
+                    if (
+                        KEY_PATTERN.match(key)
+                        and not isinstance(revision, bool)
+                        and isinstance(revision, int)
+                        and revision >= 1
+                    ):
+                        self._queue_license_report(
+                            CheckResult(
+                                key,
+                                revision,
+                                CheckStatus.REJECTED,
+                                now_dt,
+                                0,
+                                (),
+                                "invalid_check",
+                                reason[:512],
+                            )
+                        )
             self._license_tracker.record_success()
         except errors.AgentApiError as error:
             delay = self._license_tracker.record_failure(
@@ -417,7 +596,6 @@ class AgentRunner:
             self._logger.warning("[Runner] License check sync failed (retry in %.1fs): %s", delay, error)
             return 0, delay
 
-        now_dt = datetime.fromtimestamp(self._clock(), tz=timezone.utc)
         policy = self._safety_policy()
         executed = 0
         for check in self._license_checks:
@@ -462,31 +640,14 @@ class AgentRunner:
                 encoded_len,
             )
             return
-        self._pending_license_reports[result.check_key] = (str(uuid.uuid4()), body)
+        self._license_outbox.put(result.check_key, str(uuid.uuid4()), body)
 
     def _flush_license_reports(self) -> None:
-        if self._client is None or not self._pending_license_reports:
+        if self._client is None:
             return
-        for check_key, (idem_key, body) in list(self._pending_license_reports.items()):
-            try:
-                ack = self._client.report_license_check(check_key, body, idem_key)
-            except (errors.Unauthenticated, errors.NotEnrolled):
-                continue
-            except errors.Conflict as error:
-                if error.code == "request_in_progress":
-                    continue
-                self._pending_license_reports.pop(check_key, None)
-                continue
-            except errors.AgentApiError as error:
-                if not error.is_retryable:
-                    self._pending_license_reports.pop(check_key, None)
-                continue
-            result_info = ack.get("result") if isinstance(ack, dict) else None
-            outcome = result_info.get("value") if isinstance(result_info, dict) else result_info
-            if outcome == "outdated_revision":
-                self._license_etag = ""
-            if self._pending_license_reports.get(check_key, (None,))[0] == idem_key:
-                self._pending_license_reports.pop(check_key, None)
+        _, outdated = self._license_outbox.flush(self._client)
+        if outdated:
+            self._license_etag = ""
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -498,12 +659,21 @@ class AgentRunner:
                 self._outbox.flush(self._client)
             except Exception as error:
                 self._logger.warning("[Runner] Final outbox drain failed: %s", error)
+        if (
+            self._client is not None
+            and self._config.enable_activity_reporting
+            and CAPABILITY_ACTIVITY in self._capabilities
+        ):
+            try:
+                self._client.report_activity(ActivityReport(status="offline"))
+            except Exception as error:
+                self._logger.warning("[Runner] Final offline activity report failed: %s", error)
         self._close_client()
         self._persist_state(state=RunnerLifecycleState.STOPPED)
         self._logger.info("[Runner] Agent stopped cleanly.")
 
     def run_once(self) -> CycleSummary:
-        """Execute a single heartbeat, policy sync, and optional license check cycle, then return."""
+        """Execute a single heartbeat, state, activity, policy/device, and license cycle, then return."""
         if self._config.use_lock:
             self._lock.acquire()
         try:
@@ -518,10 +688,17 @@ class AgentRunner:
 
             skew = self._probe_backend_info()
             hb_ok, _, logs_sent, hb_err = self._run_heartbeat()
+            state_ok = False
+            activity_ok = False
             policy_ok = False
+            devices_ok = False
             license_runs = 0
             if hb_ok:
+                state_ok, _ = self._run_state_sync()
+                activity_ok, _ = self._run_activity_sync()
                 policy_ok, _ = self._run_policy_sync()
+                if policy_ok:
+                    devices_ok, _ = self._run_device_scan()
                 if self._config.enable_license_checks:
                     license_runs, _ = self._run_license_checks()
             self._drain()
@@ -531,6 +708,9 @@ class AgentRunner:
                 session_logs_sent=logs_sent,
                 policy_synced=policy_ok,
                 license_checks_run=license_runs,
+                state_reported=state_ok,
+                devices_reported=devices_ok,
+                activity_reported=activity_ok,
                 clock_skew_seconds=skew,
                 error=hb_err,
             )
@@ -557,7 +737,10 @@ class AgentRunner:
             )
             now = self._monotonic()
             next_heartbeat = now
+            next_state = now
+            next_activity = now
             next_policy = now
+            next_device_scan = now
             next_license = now
             next_info = now
 
@@ -573,7 +756,10 @@ class AgentRunner:
                         self._probe_backend_info()
                         now = self._monotonic()
                         next_heartbeat = now
+                        next_state = now
+                        next_activity = now
                         next_policy = now
+                        next_device_scan = now
                         next_license = now
                         next_info = now + 3600.0
 
@@ -583,7 +769,10 @@ class AgentRunner:
                         if self.reload_identity():
                             self._probe_backend_info()
                             next_heartbeat = now
+                            next_state = now
+                            next_activity = now
                             next_policy = now
+                            next_device_scan = now
                             next_license = now
                             next_info = now + 3600.0
                             continue
@@ -600,15 +789,37 @@ class AgentRunner:
                     _, delay, _, _ = self._run_heartbeat()
                     next_heartbeat = self._monotonic() + delay
 
+                if not self._stop_event.is_set() and self._config.enable_state_reporting and now >= next_state:
+                    _, delay = self._run_state_sync()
+                    next_state = self._monotonic() + delay
+
+                if not self._stop_event.is_set() and self._config.enable_activity_reporting and now >= next_activity:
+                    _, delay = self._run_activity_sync()
+                    next_activity = self._monotonic() + delay
+
                 if not self._stop_event.is_set() and now >= next_policy:
                     _, delay = self._run_policy_sync()
                     next_policy = self._monotonic() + delay
+
+                if (
+                    not self._stop_event.is_set()
+                    and self._config.enable_device_observations
+                    and now >= next_device_scan
+                ):
+                    _, delay = self._run_device_scan()
+                    next_device_scan = self._monotonic() + delay
 
                 if not self._stop_event.is_set() and self._config.enable_license_checks and now >= next_license:
                     _, delay = self._run_license_checks()
                     next_license = self._monotonic() + delay
 
                 next_due = min(next_heartbeat, next_policy, next_info)
+                if self._config.enable_state_reporting:
+                    next_due = min(next_due, next_state)
+                if self._config.enable_activity_reporting:
+                    next_due = min(next_due, next_activity)
+                if self._config.enable_device_observations:
+                    next_due = min(next_due, next_device_scan)
                 if self._config.enable_license_checks:
                     next_due = min(next_due, next_license)
                 sleep_s = max(0.1, min(10.0, next_due - self._monotonic()))
