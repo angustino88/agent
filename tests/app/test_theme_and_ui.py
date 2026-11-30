@@ -114,6 +114,57 @@ def test_all_generated_gui_classes_instantiate_cleanly(qapp):
         assert dlg.layout() is not None
 
 
+def test_theme_uses_windows_safe_bold_typography_and_sets_app_font(qapp):
+    assets_dir = REPO_ROOT / "assets"
+    Theme.apply(qapp, asset_dir=assets_dir)
+    assert qapp.font().pointSize() == 10
+
+    light_qss = qapp.styleSheet()
+    dark_qss = Theme.load_qss("login_dark", asset_dir=assets_dir)
+
+    # Numeric 500/600 weights collapse to Regular on Windows Segoe UI in Qt QSS;
+    # bold hierarchy must use explicit `font-weight: bold`.
+    assert not re.search(r"font-weight:\s*(500|600)\b", light_qss)
+    assert not re.search(r"font-weight:\s*(500|600)\b", dark_qss)
+    assert "font-weight: bold;" in dark_qss
+    assert "font-weight: bold;" in light_qss
+
+
+def test_login_view_mango_icon_bypass_works_without_debug_mode(qapp, monkeypatch):
+    from types import SimpleNamespace
+
+    from src.app.view import login_view as login_view_mod
+
+    view = login_view_mod.LoginView()
+    view._app_config_dynamic = SimpleNamespace(app_debug_enabled=False)
+    closed = []
+    view.close_screen = lambda: closed.append(True)
+
+    now = [10.0]
+    monkeypatch.setattr(login_view_mod, "monotonic", lambda: now[0])
+
+    # Too short hold (< 0.6s) must not trigger bypass
+    view._on_icon_btn_clicked()
+    view._on_icon_btn_clicked()
+    view._on_icon_btn_pressed()
+    now[0] += 0.2
+    view._on_icon_btn_released()
+    assert not closed
+    assert view._pattern_state == 0
+
+    # Double-click -> long-press (>= 0.6s, even > 2.5s) triggers bypass in production
+    view._on_icon_btn_clicked()
+    view._on_icon_btn_clicked()
+    view._on_icon_btn_pressed()
+    assert not view._pattern_timer.isActive()
+    now[0] += 3.0
+    view._on_icon_btn_released()
+    assert closed == [True]
+    # Trailing Qt clicked signal right after release is swallowed cleanly
+    view._on_icon_btn_clicked()
+    assert view._pattern_state == 0
+
+
 def test_ui_dispatcher_invokes_callback(qapp):
     dispatcher = UiDispatcher()
     results = []

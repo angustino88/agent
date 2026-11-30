@@ -1,7 +1,7 @@
 /* =========================================================================
    Lab Mango — Scoped Dark Overlay Theme (Matte Obsidian + Vivid Nightfall)
-   Neutral dark charcoal surfaces with surgical purple accent ONLY on the
-   primary action, focus ring, and the original login left vertical stripe.
+   Bold, high-contrast typography across the fullscreen login and OTP screens,
+   using explicit Qt QSS `bold` weights so Windows Segoe UI renders crisply.
    ========================================================================= */
 
 QDialog#LoginDialog,
@@ -11,6 +11,7 @@ QDialog#TempLoginDialog {
     color: @dark-text;
     font-family: @font-family;
     font-size: @fs-base;
+    font-weight: bold;
 }
 
 QFrame[role="login-input-box"] {
@@ -36,43 +37,56 @@ QFrame[role="login-left-accent"] {
 QLabel {
     color: @dark-text;
     background: transparent;
+    font-family: @font-family;
+    font-size: @fs-base;
+    font-weight: bold;
 }
 QLabel[role="login-title"] {
     color: @dark-text;
-    font-size: 24pt;
-    font-weight: 500;
+    font-family: @font-family;
+    font-size: @fs-xl;
+    font-weight: bold;
 }
 QLabel[role="dialog-title"] {
     color: @dark-text;
-    font-size: @fs-lg;
-    font-weight: 600;
+    font-family: @font-family;
+    font-size: 18pt;
+    font-weight: bold;
 }
 QLabel[role="login-subtitle"] {
     color: @dark-muted;
+    font-family: @font-family;
     font-size: @fs-base;
+    font-weight: bold;
 }
 QLabel[role="hint"] {
     color: @dark-muted;
+    font-family: @font-family;
     font-size: @fs-sm;
+    font-weight: bold;
 }
 QLabel[role="error-text"] {
-    color: #FCA5A5;
-    background-color: rgba(220, 38, 38, 0.14);
-    border: 1px solid rgba(220, 38, 38, 0.35);
+    color: #FECACA;
+    background-color: rgba(220, 38, 38, 0.16);
+    border: 1px solid rgba(220, 38, 38, 0.42);
     border-radius: 6px;
-    padding: 6px 10px;
+    padding: 7px 12px;
+    font-family: @font-family;
     font-size: @fs-sm;
+    font-weight: bold;
 }
 
 QLineEdit {
     background-color: @dark-input;
     color: @dark-text;
+    placeholder-text-color: #9CA3AF;
     border: 1px solid @dark-border;
     border-radius: 7px;
     padding: 8px 14px;
     min-height: 26px;
-    font-size: 10pt;
-    font-weight: 500;
+    font-family: @font-family;
+    font-size: @fs-md;
+    font-weight: bold;
     selection-background-color: @dark-accent;
     selection-color: @dark-accent-text;
 }
@@ -88,9 +102,10 @@ QLineEdit:disabled {
 }
 QLineEdit[role="otp-input"] {
     background-color: @dark-card;
+    color: @dark-text;
     font-family: @font-mono;
-    font-size: 17pt;
-    font-weight: 700;
+    font-size: 18pt;
+    font-weight: bold;
     letter-spacing: 8px;
     padding: 10px 14px;
     min-height: 36px;
@@ -98,13 +113,15 @@ QLineEdit[role="otp-input"] {
 
 QPushButton {
     background-color: #1E2028;
-    color: #E5E7EB;
+    color: #FFFFFF;
     border: 1px solid #303440;
     border-radius: 7px;
     padding: 7px 18px;
-    min-height: 22px;
+    min-height: 24px;
     min-width: 96px;
-    font-weight: 600;
+    font-family: @font-family;
+    font-size: @fs-base;
+    font-weight: bold;
 }
 QPushButton:hover {
     background-color: #272A35;
@@ -124,7 +141,7 @@ QPushButton[variant="primary"] {
     background-color: @dark-accent;
     color: @dark-accent-text;
     border: 1px solid @dark-accent;
-    font-weight: 600;
+    font-weight: bold;
 }
 QPushButton[variant="primary"]:hover {
     background-color: @dark-accent-hover;
@@ -145,13 +162,15 @@ QPushButton[variant="primary"]:disabled {
 QPushButton[variant="link"] {
     border: none;
     background: transparent;
-    color: #B784F7;
+    color: #C49BFF;
     min-width: 0;
     padding: 4px 6px;
-    font-weight: 500;
+    font-family: @font-family;
+    font-size: @fs-base;
+    font-weight: bold;
 }
 QPushButton[variant="link"]:hover {
-    color: #D4B4FE;
+    color: #DDD6FE;
     text-decoration: underline;
 }
 QPushButton[variant="link"]:disabled {

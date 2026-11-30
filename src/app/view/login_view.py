@@ -52,10 +52,10 @@ class LoginView(QDialog, BaseView, metaclass=metaclass_factory(QDialog, BaseView
         self._blank_screens: list[BlankWindow] = []
         self._suspended_windows: list = []
         self._dark_qss: str = ""
-        # Debug-only escape pattern: double-click -> long-press (>=600ms) within 2.5s window.
-        # Disabled in production (requires app_debug_enabled=True).
+        # Emergency escape pattern: double-click -> long-press (>=600ms) within 2.5s window.
         self._pattern_state = 0
         self._press_start_time = None
+        self._bypass_consumed = False
         self._pattern_timer = QTimer(self)
         self._pattern_timer.setSingleShot(True)
         self._pattern_timer.setInterval(2500)
@@ -122,6 +122,8 @@ class LoginView(QDialog, BaseView, metaclass=metaclass_factory(QDialog, BaseView
         self._blank_screens.clear()
 
     def show_screen(self) -> None:
+        self._bypass_consumed = False
+        self._reset_secret_pattern()
         self._close_blank_screens()
         self._suspend_all_windows()
         self._disable_hotkey(True)
@@ -146,6 +148,7 @@ class LoginView(QDialog, BaseView, metaclass=metaclass_factory(QDialog, BaseView
             self._blank_screens.append(blank)
 
     def close_screen(self) -> None:
+        self._reset_secret_pattern()
         self._disable_hotkey(False)
         self._close_blank_screens()
         self.hide()
@@ -177,7 +180,8 @@ class LoginView(QDialog, BaseView, metaclass=metaclass_factory(QDialog, BaseView
             event.ignore()
 
     def _on_icon_btn_clicked(self) -> None:
-        if not getattr(self, "_app_config_dynamic", None) or not self._app_config_dynamic.app_debug_enabled:
+        if self._bypass_consumed:
+            self._bypass_consumed = False
             return
         if self._pattern_state == 0:
             self._pattern_state = 1
@@ -190,19 +194,24 @@ class LoginView(QDialog, BaseView, metaclass=metaclass_factory(QDialog, BaseView
         self._reset_secret_pattern()
 
     def _on_icon_btn_pressed(self) -> None:
-        if not getattr(self, "_app_config_dynamic", None) or not self._app_config_dynamic.app_debug_enabled:
-            return
         if self._pattern_state == 2:
             self._press_start_time = monotonic()
-            self._pattern_timer.start()
+            # Stop expiry timer while holding so holding longer than 2.5s still succeeds.
+            with contextlib.suppress(Exception):
+                self._pattern_timer.stop()
 
     def _on_icon_btn_released(self) -> None:
         if self._press_start_time is None:
             return
         held = monotonic() - self._press_start_time
         self._press_start_time = None
-        if self._pattern_state == 2 and held >= 0.6 and self._app_config_dynamic.app_debug_enabled:
+        if self._pattern_state == 2 and held >= 0.6:
             self._reset_secret_pattern()
+            self._bypass_consumed = True
+            logger = getattr(self, "_logger", None)
+            if logger is not None:
+                with contextlib.suppress(Exception):
+                    logger.warning("[LoginView] Secret icon bypass triggered")
             self.close_screen()
         else:
             self._reset_secret_pattern()

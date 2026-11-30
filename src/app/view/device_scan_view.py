@@ -114,8 +114,10 @@ class DeviceScanView(QDialog, BaseView, metaclass=metaclass_factory(QDialog, Bas
         table.setRowCount(len(dev_list))
 
         connected_count = 0
-        mono_font = QFont("Consolas")
+        mono_font = QFont("Consolas", 9)
         mono_font.setStyleHint(QFont.StyleHint.Monospace)
+        status_font = QFont()
+        status_font.setBold(True)
 
         for row, dev in enumerate(dev_list):
             name, dev_id, is_connected = dev
@@ -132,6 +134,7 @@ class DeviceScanView(QDialog, BaseView, metaclass=metaclass_factory(QDialog, Bas
 
             status_text = "Connected" if is_connected else "Offline"
             status_item = QTableWidgetItem(status_text)
+            status_item.setFont(status_font)
             status_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             status_item.setForeground(QColor(tokens.STATUS_OK if is_connected else tokens.STATUS_ERROR))
             table.setItem(row, 2, status_item)
