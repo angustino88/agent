@@ -42,8 +42,11 @@ class ProbeFailed(Exception):
 
 
 def default_allowed_roots() -> tuple[str, ...]:
-    names = ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData")
-    return tuple(dict.fromkeys(os.environ[n] for n in names if os.environ.get(n)))
+    if os.name == "nt":
+        names = ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData")
+        return tuple(dict.fromkeys(os.environ[n] for n in names if os.environ.get(n)))
+    candidates = ("/opt", "/usr/local/bin", "/usr/bin", "/etc")
+    return tuple(p for p in candidates if os.path.isdir(p))
 
 
 @dataclass(frozen=True)

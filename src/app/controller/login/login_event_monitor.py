@@ -1,9 +1,16 @@
+"""Detects interactive console/remote login and screen lock transitions (Windows + Linux logind)."""
+
+from __future__ import annotations
+
+import os
 import subprocess
 from enum import Enum
+
+from PySide6.QtCore import QObject, Signal
+
 from src.app.model.types.login_event import LoginEvent
 from src.utils.remote_desktop import RemoteDesktop
-from PySide6.QtCore import Signal
-from PySide6.QtCore import QObject
+
 
 class LoginEventMonitor(QObject):
     event = Signal(Enum)
@@ -16,14 +23,31 @@ class LoginEventMonitor(QObject):
         self._last_event = LoginEvent.SCREEN_LOGOUT
 
     @staticmethod
-    def _screen_locked():
-        process_name = 'LogonUI.exe'
-        try:
-            output = subprocess.check_output('TASKLIST', shell=True, text=True)
-        except Exception as e:
-            print(f"[LoginEventMonitor] Error checking screen lock: {e}")
+    def _screen_locked() -> bool:
+        if os.name == "nt":
+            process_name = "LogonUI.exe"
+            try:
+                output = subprocess.check_output("TASKLIST", shell=True, text=True)
+            except Exception as e:
+                print(f"[LoginEventMonitor] Error checking screen lock: {e}")
+                return False
+            return process_name in output
+
+        # Linux: systemd-logind LockedHint property on the active session
+        session_id = os.environ.get("XDG_SESSION_ID", "").strip()
+        if not session_id:
             return False
-        return process_name in output
+        try:
+            completed = subprocess.run(
+                ["loginctl", "show-session", session_id, "-p", "LockedHint", "--value"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            return completed.returncode == 0 and completed.stdout.strip().lower() == "yes"
+        except (OSError, subprocess.SubprocessError):
+            return False
 
     def run(self):
         remote_connected = RemoteDesktop.is_connected()

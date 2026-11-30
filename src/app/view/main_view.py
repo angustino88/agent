@@ -1,10 +1,13 @@
 import contextlib
+import os
+import shutil
+import subprocess
 
 from PySide6.QtWidgets import QApplication
 
 try:
     from winotify import Notification
-except ImportError:  # Non-Windows test environments
+except ImportError:  # Non-Windows environments
     Notification = None
 
 from src.app.theme import Theme
@@ -55,16 +58,27 @@ class MainView(BaseMainView):
         return self.model.logging_model.system_logger
 
     def show_notification(self, msg, duration="short", title="Lab Mango"):
-        """Show a Windows toast notification; never raises in locked or headless sessions."""
-        if Notification is None:
-            return
+        """Show a desktop notification (Windows toast or Linux notify-send); never raises in headless sessions."""
         app_config = self.model.config_model.app_config
-        with contextlib.suppress(Exception):
-            toast = Notification(
-                app_id=app_config.APP_DISPLAY_NAME,
-                title=title,
-                msg=str(msg),
-                duration=duration,
-                icon=app_config.APP_ICON,
-            )
-            toast.show()
+        if Notification is not None:
+            with contextlib.suppress(Exception):
+                toast = Notification(
+                    app_id=app_config.APP_DISPLAY_NAME,
+                    title=title,
+                    msg=str(msg),
+                    duration=duration,
+                    icon=app_config.APP_ICON,
+                )
+                toast.show()
+            return
+
+        if os.name == "posix" and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            notify_bin = shutil.which("notify-send")
+            if notify_bin:
+                expire_ms = "10000" if str(duration).lower() == "long" else "5000"
+                with contextlib.suppress(Exception):
+                    subprocess.Popen(
+                        [notify_bin, "--app-name", app_config.APP_DISPLAY_NAME, "-t", expire_ms, str(title), str(msg)],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )

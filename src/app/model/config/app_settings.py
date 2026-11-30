@@ -1,3 +1,5 @@
+import os
+
 from pydantic import BaseModel
 
 from src.utils.config import ConfigFileManager
@@ -55,7 +57,7 @@ APP_SETTINGS_DEFAULT = {
         "frontend_url": "https://labmango.com",
     },
     "safe_mode": False,
-    "sharing_root_dir": "C:\\sharing",
+    "sharing_root_dir": "C:\\sharing" if os.name == "nt" else "/srv/sharing",
     # TLS: off until the gateway and backend serve valid certificates. Set verify: true (and
     # ca_bundle for an internal CA) to check certificates and stop the gateway's HTTP fallback.
     "tls": {
@@ -79,9 +81,11 @@ APP_SETTINGS_DEFAULT = {
     # what the agent may run, and choose built-in checks while the backend serves none.
     "licenses": {
         "warn_days": 30,
-        "vector_license_client": "C:\\Program Files\\Vector License Client\\Vector.LicenseClient.exe",
-        "builtin_checks": ["vector-license-client"],
-        "allowed_roots": [],  # added to Program Files, Program Files (x86) and ProgramData
+        "vector_license_client": "C:\\Program Files\\Vector License Client\\Vector.LicenseClient.exe"
+        if os.name == "nt"
+        else "",
+        "builtin_checks": ["vector-license-client"] if os.name == "nt" else [],
+        "allowed_roots": [],  # added to OS default roots
         "trusted_paths": [],  # tools allowed even when the backend connection is not TLS-verified
     },
 }

@@ -2,11 +2,31 @@
 
 import time
 
-import pyautogui
+try:
+    import pyautogui
+except Exception:  # Headless Linux without $DISPLAY or missing optional pyautogui
+    pyautogui = None
+
 from PySide6.QtCore import QObject, Signal
+from PySide6.QtGui import QCursor
 
 from src.app.model.types.activity_status import ActivityStatus
 from src.app.model.types.remote_session import RemoteSession
+
+
+def _cursor_position() -> tuple[int, int]:
+    """Return ``(x, y)`` pointer coordinates using pyautogui when available, else Qt QCursor."""
+    if pyautogui is not None:
+        try:
+            pos = pyautogui.position()
+            return (int(pos[0]), int(pos[1]))
+        except Exception:
+            pass
+    try:
+        pt = QCursor.pos()
+        return (int(pt.x()), int(pt.y()))
+    except Exception:
+        return (0, 0)
 
 
 class ActivityMonitor(QObject):
@@ -27,7 +47,7 @@ class ActivityMonitor(QObject):
         super().__init__()
         self._status = ActivityStatus.OFFLINE
         self._session: RemoteSession | None = None
-        self._last_cursor = pyautogui.position()
+        self._last_cursor = _cursor_position()
         self._last_tick = time.monotonic()
         self._idle_seconds = 0.0
         self._inactive_seconds_total = 0.0
@@ -65,7 +85,7 @@ class ActivityMonitor(QObject):
 
     def _update_idle(self) -> None:
         now = time.monotonic()
-        cursor = pyautogui.position()
+        cursor = _cursor_position()
         moved = (
             abs(cursor[0] - self._last_cursor[0]) > self.CURSOR_MOVE_THRESHOLD_PX
             or abs(cursor[1] - self._last_cursor[1]) > self.CURSOR_MOVE_THRESHOLD_PX

@@ -383,9 +383,26 @@ unattended enrollment, and uninstall commands.
 
 Pushing a tag `v<major>.<minor>.<patch>` (matching `VersionConfig.APP_VERSION`) or triggering
 `workflow_dispatch`:
-1. Verifies tag ↔ version parity, ruff lint/format, and Qt-free + packaging tests on Linux.
+1. Verifies tag ↔ version parity, ruff lint/format, and Qt-free + Linux + packaging tests.
 2. Runs the full Windows suite, builds the signed PyInstaller bundle + ZIP + SBOM + `.nupkg`,
    and smoke-tests `choco install` → `LabMango.exe version` → `doctor --offline` → `choco uninstall`.
-3. Publishes `.zip`, `.nupkg`, `meta.json`, `-sbom.json`, and `SHA256SUMS.txt` to GitHub Releases
+3. Builds the Linux package (`labmango-agent-linux-x64.tar.gz`, `.deb`, and `.rpm`) on Ubuntu 22.04
+   and smoke-tests `install.sh` → `labmango-agent version` → `doctor --offline` → `install.sh uninstall`.
+4. Publishes both Windows and Linux artifacts + `SHA256SUMS-*.txt` to GitHub Releases
    (and pushes `.nupkg` to `NUGET_PUSH_URL` when `NUGET_PUSH_URL` + `NUGET_API_KEY` secrets are set).
+
+### 10.4 Linux Packaging & Installation (`tools/build/scripts/build_linux.py`)
+
+```bash
+# Build full Linux desktop + CLI bundle (tar.gz, plus optional .deb and .rpm via nfpm)
+uv run python tools/build/scripts/build_linux.py --profile desktop --formats tar,deb,rpm
+
+# Install on a target Linux workstation (desktop autostart + systemd service)
+tar -xzf labmango-agent-linux-x64.tar.gz -C /tmp/labmango-install
+sudo /tmp/labmango-install/install.sh install --mode both --start
+
+# Or install native .deb / .rpm directly
+sudo apt install ./labmango-agent_<version>_amd64.deb
+```
+
 

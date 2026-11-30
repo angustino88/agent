@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name={{APP_DISPLAY_NAME}}
+GenericName=Lab Workstation Agent
+Comment=Lab Mango workstation session, device, and license management agent
+Exec={{INSTALL_PREFIX}}/{{BINARY_NAME}}
+Path={{INSTALL_PREFIX}}
+Icon={{INSTALL_PREFIX}}/_internal/assets/icons/mango.ico
+Terminal=false
+Categories=System;Utility;
+StartupNotify=false
+X-GNOME-Autostart-enabled=true
