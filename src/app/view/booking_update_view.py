@@ -9,6 +9,7 @@ from src.app.model.types.booking import BookingAction
 from src.app.view.widgets.BookingUpdateGui import Ui_BookingUpdateDialog
 from src.mvc.base_view import BaseView
 from src.mvc.event_logger import log_events
+from src.utils.dialog_layout import fit_dialog_height
 from src.utils.metaclass import metaclass_factory
 
 
@@ -57,6 +58,7 @@ class BookingUpdateView(QDialog, BaseView, metaclass=metaclass_factory(QDialog, 
         _repolish(self.ui.to_datetime_edit)
         self.ui.validation_label.setText(message)
         self.ui.validation_label.setVisible(not ok)
+        fit_dialog_height(self)
         self.ui.update_btn.setEnabled(ok)
         return ok
 
