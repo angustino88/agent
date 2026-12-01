@@ -6,7 +6,6 @@ from src.app.theme import Theme
 from src.app.view.widgets.TempLoginGui import Ui_TempLoginDialog
 from src.mvc.base_view import BaseView
 from src.mvc.event_logger import log_events
-from src.utils.dialog_layout import fit_dialog_height
 from src.utils.metaclass import metaclass_factory
 
 
@@ -43,7 +42,6 @@ class TempLoginView(QDialog, BaseView, metaclass=metaclass_factory(QDialog, Base
         text = (message or "").strip()
         self.ui.error_label.setText(text)
         self.ui.error_label.setVisible(bool(text))
-        fit_dialog_height(self)
 
     def start_resend_cooldown(self, seconds: int = 30) -> None:
         self._cooldown_remaining = max(1, int(seconds))
