@@ -10,3 +10,5 @@ dist/
 .mypy_cache/
 .ruff_cache/
 prj/config/keys/ed25519_priv.pem
+
+prj/build/
