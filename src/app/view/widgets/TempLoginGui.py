@@ -25,7 +25,7 @@ class Ui_TempLoginDialog(object):
         if not TempLoginDialog.objectName():
             TempLoginDialog.setObjectName(u"TempLoginDialog")
         TempLoginDialog.resize(450, 300)
-        TempLoginDialog.setMinimumSize(QSize(420, 280))
+        TempLoginDialog.setMinimumSize(QSize(420, 0))
         icon = QIcon()
         icon.addFile(u":/icons/mango.svg", QSize(), QIcon.Mode.Normal, QIcon.State.Off)
         TempLoginDialog.setWindowIcon(icon)

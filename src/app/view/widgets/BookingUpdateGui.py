@@ -26,7 +26,7 @@ class Ui_BookingUpdateDialog(object):
         if not BookingUpdateDialog.objectName():
             BookingUpdateDialog.setObjectName(u"BookingUpdateDialog")
         BookingUpdateDialog.resize(430, 285)
-        BookingUpdateDialog.setMinimumSize(QSize(390, 260))
+        BookingUpdateDialog.setMinimumSize(QSize(390, 0))
         icon = QIcon()
         icon.addFile(u":/icons/schedule.svg", QSize(), QIcon.Mode.Normal, QIcon.State.Off)
         BookingUpdateDialog.setWindowIcon(icon)
