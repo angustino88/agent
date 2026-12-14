@@ -109,7 +109,8 @@ class MainWindowView(QMainWindow, BaseView, metaclass=metaclass_factory(QMainWin
                 detail = f"{user} · {status} remaining"
             suffix = f" · {status}"
             metrics = label.fontMetrics()
-            available = _SESSION_LABEL_WIDTH - metrics.horizontalAdvance(suffix)
+            # Keep part of the name visible when a large font widens the suffix.
+            available = max(_SESSION_LABEL_WIDTH // 3, _SESSION_LABEL_WIDTH - metrics.horizontalAdvance(suffix))
             text = metrics.elidedText(user, Qt.TextElideMode.ElideRight, available) + suffix
 
         dot.setProperty("state", state)

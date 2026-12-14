@@ -6,6 +6,8 @@ from src.app.view.ui_dispatch import UiDispatcher
 from src.mvc.base_controller import BaseController
 from src.mvc.slot_guard import slot_guard
 
+STOP_TIMEOUT_MS = 3000
+
 
 class HealthCheckCtrl(BaseController):
     def __init__(self):
@@ -20,6 +22,7 @@ class HealthCheckCtrl(BaseController):
         self._backend_model = None
         self._gateway_model = None
         self._ui: Optional[UiDispatcher] = None
+        self._stale_threads: list[HealthCheckThread] = []
         self._health_check_thread: Optional[HealthCheckThread] = None
 
     def init(self):
@@ -88,9 +91,8 @@ class HealthCheckCtrl(BaseController):
         self._health_check_thread.summary_ready.connect(
             lambda ok, text: self._ui.invoke(lambda o=ok, t=text: self._on_summary_ready(o, t))
         )
-        self._health_check_thread.finished.connect(
-            lambda: self._ui.invoke(self._on_thread_finished)
-        )
+        thread = self._health_check_thread
+        thread.finished.connect(lambda: self._ui.invoke(lambda: self._on_thread_finished(thread)))
         self._health_check_thread.start()
         self._health_info_view.show()
         self._health_info_view.raise_()
@@ -100,7 +102,12 @@ class HealthCheckCtrl(BaseController):
         if hasattr(self._health_info_view, "set_status"):
             self._health_info_view.set_status("ok" if ok else "warn", text)
 
-    def _on_thread_finished(self):
+    def _on_thread_finished(self, thread=None):
+        if thread in self._stale_threads:
+            self._stale_threads.remove(thread)
+        # A stopped run finishes later; it must not clear the thread of a newer run.
+        if thread is not None and thread is not self._health_check_thread:
+            return
         if hasattr(self._health_info_view, "set_running"):
             self._health_info_view.set_running(False)
         self._health_check_thread = None
@@ -112,7 +119,10 @@ class HealthCheckCtrl(BaseController):
             return
         try:
             self._health_check_thread.kill()
-            self._health_check_thread.wait()
+            if not self._health_check_thread.wait(STOP_TIMEOUT_MS):
+                # Keep a reference: destroying a running QThread aborts the process.
+                self._stale_threads.append(self._health_check_thread)
+                self._logger.warning("[HealthCheck] Thread did not stop in time; it finishes in the background.")
             if announce and self._health_info_view:
                 self._health_info_view.console("Health check stopped.")
         except Exception as e:
@@ -143,6 +153,7 @@ class HealthCheckCtrl(BaseController):
     @slot_guard(on_exception=_handle_exception)
     def rerun(self):
         """Explicit rerun requested by user."""
+        self._stop_thread(announce=False)
         self._start_thread(clear_view=True)
 
     @slot_guard(on_exception=_handle_exception)
