@@ -1,4 +1,6 @@
 from __future__ import annotations
+import logging
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from abc import ABCMeta, abstractmethod
@@ -9,6 +11,8 @@ from .event_bus import EventBus, BusMixin
 from .lifecycle import Lifecycle, State
 from .command import Command
 from .middleware import Middleware, MiddlewarePipeline
+
+_log = logging.getLogger(__name__)
 
 T = TypeVar("T", bound="BaseModel")
 _MISSING = object()   # sentinel — distinct from None for set_field change detection
@@ -24,8 +28,12 @@ class BaseModel(Lifecycle, metaclass=ABCMeta):
     def __init__(self) -> None:
         super().__init__()
         self._subscriptions: list[tuple[str, Callable]] = []
-        self._batching: bool = False
+        self._batch_depth: int = 0
         self._batch_queue: list[tuple[str, Any]] = []
+
+    @property
+    def _batching(self) -> bool:
+        return self._batch_depth > 0
 
     def bind(self, model: BaseMainModel) -> None:
         self._model = model
@@ -61,17 +69,18 @@ class BaseModel(Lifecycle, metaclass=ABCMeta):
                 self.set_field("_items", new_items)
                 self.set_field("_count", len(new_items))
             # → both events emitted here, atomically
+
+        Batches nest: events are flushed only when the outermost block exits.
         """
-        self._batching = True
-        self._batch_queue = []
+        self._batch_depth += 1
         try:
             yield
         finally:
-            self._batching = False
-            queue = self._batch_queue
-            self._batch_queue = []
-            for event, payload in queue:
-                self.model.bus.emit(event, payload)
+            self._batch_depth -= 1
+            if self._batch_depth == 0:
+                queue, self._batch_queue = self._batch_queue, []
+                for event, payload in queue:
+                    self.model.bus.emit(event, payload)
 
     def bus_subscribe(
         self,
@@ -93,7 +102,7 @@ class BaseModel(Lifecycle, metaclass=ABCMeta):
         self.model.bus.unsubscribe(event, handler)
         self._subscriptions = [
             (e, h) for e, h in self._subscriptions
-            if not (e == event and h is handler)
+            if not (e == event and (h is handler or h == handler))
         ]
 
     # ---- observable field helpers ------------------------------------------
@@ -172,6 +181,7 @@ class BaseMainModel(BusMixin, TaskEngine, Lifecycle, metaclass=ABCMeta):
         self._teardown_hooks : list[Callable]  = []
         self._undo_stack     : list[Command]   = []
         self._redo_stack     : list[Command]   = []
+        self._history_lock   = threading.RLock()   # execute_async mutates stacks off-thread
         self._pipeline       = MiddlewarePipeline()
         self._setup()
         self._prepare()
@@ -219,9 +229,7 @@ class BaseMainModel(BusMixin, TaskEngine, Lifecycle, metaclass=ABCMeta):
 
         def _run() -> Any:
             result = cmd.execute()
-            if cmd.can_undo():
-                self._undo_stack.append(cmd)
-                self._redo_stack.clear()
+            self._record(cmd)
             return result
 
         return self._pipeline.run(cmd, _run)
@@ -259,32 +267,48 @@ class BaseMainModel(BusMixin, TaskEngine, Lifecycle, metaclass=ABCMeta):
                 if on_error:
                     on_error(exc)
                 return
-            if cmd.can_undo():
-                self._undo_stack.append(cmd)
-                self._redo_stack.clear()
+            self._record(cmd)
             bus.emit("command.done", result)
             if on_done:
                 on_done(result)
 
         self.runner._executor.submit(_run)
 
+    def _record(self, cmd: Command) -> None:
+        """Push an executed undoable command and invalidate the redo branch."""
+        if cmd.can_undo():
+            with self._history_lock:
+                self._undo_stack.append(cmd)
+                self._redo_stack.clear()
+
     def undo(self) -> bool:
-        """Undo the last tracked command.  Returns ``True`` if a command was undone."""
-        if not self._undo_stack:
-            return False
-        cmd = self._undo_stack.pop()
-        cmd.undo()
-        self._redo_stack.append(cmd)
-        return True
+        """Undo the last tracked command.  Returns ``True`` if a command was undone.
+
+        If ``cmd.undo()`` raises, the command stays on the undo stack and the
+        exception propagates, so history never drifts from the real state.
+        """
+        with self._history_lock:
+            if not self._undo_stack:
+                return False
+            cmd = self._undo_stack[-1]
+            cmd.undo()
+            self._undo_stack.pop()
+            self._redo_stack.append(cmd)
+            return True
 
     def redo(self) -> bool:
-        """Re-execute the last undone command.  Returns ``True`` if successful."""
-        if not self._redo_stack:
-            return False
-        cmd = self._redo_stack.pop()
-        cmd.execute()
-        self._undo_stack.append(cmd)
-        return True
+        """Re-execute the last undone command.  Returns ``True`` if successful.
+
+        If ``cmd.execute()`` raises, the command stays on the redo stack.
+        """
+        with self._history_lock:
+            if not self._redo_stack:
+                return False
+            cmd = self._redo_stack[-1]
+            cmd.execute()
+            self._redo_stack.pop()
+            self._undo_stack.append(cmd)
+            return True
 
     @property
     def can_undo(self) -> bool:
@@ -298,8 +322,9 @@ class BaseMainModel(BusMixin, TaskEngine, Lifecycle, metaclass=ABCMeta):
 
     def clear_history(self) -> None:
         """Discard the undo and redo stacks."""
-        self._undo_stack.clear()
-        self._redo_stack.clear()
+        with self._history_lock:
+            self._undo_stack.clear()
+            self._redo_stack.clear()
 
     # ---- registry -----------------------------------------------------------
 
@@ -340,12 +365,12 @@ class BaseMainModel(BusMixin, TaskEngine, Lifecycle, metaclass=ABCMeta):
             try:
                 sub.teardown()
             except Exception:
-                pass
+                _log.exception("teardown step %r failed", sub)
         for hook in self._teardown_hooks:
             try:
                 hook()
             except Exception:
-                pass
+                _log.exception("teardown step %r failed", hook)
         self.runner.stop()
         self._transition(State.STOPPED)
 

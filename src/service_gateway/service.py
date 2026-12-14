@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import Iterable, Iterator, Optional
 
-from ..utils.http_client import ClientResponse
+from ._http import ClientResponse
 from .gateway import GatewayClient
 
 

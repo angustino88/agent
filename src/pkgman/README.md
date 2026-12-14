@@ -18,10 +18,22 @@ This module provides package management utilities for the Lab Mango application,
 ## 🛠️ Usage Example
 
 ```python
-from pkgman.installer import install_package
-from pkgman.updater import check_for_updates
-from pkgman.scanner import scan_packages
+from pkgman import Package, PackageInstaller, PackageUpdater, UpdateChecker, Version
+
+# 1. Parse the backend's update-check response (no network I/O in the checker)
+result = UpdateChecker.parse(response_json, current_version="1.4.2")
+
+# 2. Download (SHA-256 verified when the package carries a checksum), stage, back up and apply
+package = Package(name="MyTool", version="1.5.0", path=result.download_url, checksum=result.checksum)
+updater = PackageUpdater(PackageInstaller(staging_dir="C:/ProgramData/MyTool/staging"))
+updater.update(package, app_name="MyTool", app_dir="C:/Program Files/MyTool",
+               update_progress=lambda pct, stage: print(pct, stage))
+
+assert Version("1.5.0") > Version("1.5.0-rc1")
 ```
+
+Outside this repository the package is importable as `pkgman` (it is an installable workspace
+member); inside it, as `src.pkgman`.
 
 ---
 

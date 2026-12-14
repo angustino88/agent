@@ -34,6 +34,23 @@ Core Model-View-Controller framework for the application. All layers share a sin
 
 ---
 
+## 🧩 Headless use (no Qt)
+
+`import mvc` is lazy: names resolve on first access. The pure-Python core imports only the
+standard library, so CLIs, services, daemons and tests can use it without PySide6:
+
+| Qt-free | Needs PySide6 |
+|---|---|
+| `EventBus`, `EventDef`, `Event`, `throttle`, `debounce`, `Signal`, `StateMachine`, `Command`, `MacroCommand`, `Middleware`, `MiddlewarePipeline`, `ServiceContainer`, `PluginManager`, `Registry`, `Lifecycle` | `Base*Model/View/Controller`, `Router`, `TaskRunner`, `@task`, `BaseThread`, `WorkerThread`, consoles, `slot_guard`, `IconMixin` |
+
+```python
+from mvc import EventBus, ServiceContainer, StateMachine   # does not import Qt
+```
+
+Changes per release: [CHANGELOG.md](CHANGELOG.md).
+
+---
+
 ## 📚 Feature Documentation
 
 Detailed guides with examples for every framework feature:

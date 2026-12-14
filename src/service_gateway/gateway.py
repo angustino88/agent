@@ -24,7 +24,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import requests
 
-from ..utils.http_client import ClientRequest, ClientResponse
+from ._http import ClientRequest, ClientResponse
 from .exceptions import GatewayConnectionError, GatewayProtocolExhaustedError, GatewayTimeoutError
 from .retry import RetryPolicy
 

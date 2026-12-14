@@ -1,4 +1,5 @@
 from __future__ import annotations
+import logging
 import enum
 from abc import ABCMeta, abstractmethod
 from typing import TypeVar, Any, Callable, TYPE_CHECKING
@@ -9,6 +10,8 @@ from .lifecycle import Lifecycle, State
 
 if TYPE_CHECKING:
     from .base_model import BaseMainModel
+
+_log = logging.getLogger(__name__)
 
 T = TypeVar("T", bound="BaseView")
 
@@ -100,7 +103,7 @@ class BaseView(Lifecycle, metaclass=ABCMeta):
         self.view.bus.unsubscribe(event, handler)
         self._subscriptions = [
             (e, h) for e, h in self._subscriptions
-            if not (e == event and h is handler)
+            if not (e == event and (h is handler or h == handler))
         ]
 
     def bind_model(self, event: str, handler: Callable, *, once: bool = False) -> None:
@@ -167,7 +170,7 @@ class BaseView(Lifecycle, metaclass=ABCMeta):
             try:
                 hook()
             except Exception:
-                pass
+                _log.exception("teardown step %r failed", hook)
         self._teardown_hooks.clear()
         self._transition(State.STOPPED)
 
@@ -240,12 +243,12 @@ class BaseMainView(BusMixin, TaskEngine, Lifecycle, metaclass=ABCMeta):
             try:
                 sub.teardown()
             except Exception:
-                pass
+                _log.exception("teardown step %r failed", sub)
         for hook in self._teardown_hooks:
             try:
                 hook()
             except Exception:
-                pass
+                _log.exception("teardown step %r failed", hook)
         self._teardown_hooks.clear()
         self.runner.stop()
         self._transition(State.STOPPED)

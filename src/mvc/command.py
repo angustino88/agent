@@ -1,6 +1,9 @@
 from __future__ import annotations
+import logging
 from abc import ABCMeta, abstractmethod
 from typing import Any
+
+_log = logging.getLogger(__name__)
 
 
 class Command(metaclass=ABCMeta):
@@ -41,6 +44,10 @@ class MacroCommand(Command):
     Sub-commands run in order.  ``undo()`` reverses only those that
     successfully executed, in reverse order.  ``can_undo()`` is ``True``
     only when every sub-command supports undo.
+
+    If a sub-command raises, the sub-commands that already ran are rolled
+    back (in reverse order, when they support undo) before the exception
+    propagates, so a failed macro leaves no partial effect behind.
     """
 
     def __init__(self, commands: list[Command]) -> None:
@@ -51,10 +58,25 @@ class MacroCommand(Command):
         self._executed.clear()
         results: list[Any] = []
         for cmd in self._commands:
-            if cmd.can_execute():
+            if not cmd.can_execute():
+                continue
+            try:
                 results.append(cmd.execute())
-                self._executed.append(cmd)
+            except Exception:
+                self._rollback()
+                raise
+            self._executed.append(cmd)
         return results
+
+    def _rollback(self) -> None:
+        for done in reversed(self._executed):
+            if not done.can_undo():
+                continue
+            try:
+                done.undo()
+            except Exception:
+                _log.exception("MacroCommand rollback of %s failed", type(done).__name__)
+        self._executed.clear()
 
     def undo(self) -> None:
         for cmd in reversed(self._executed):
