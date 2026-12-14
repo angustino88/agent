@@ -145,6 +145,13 @@ class BackendModel(BaseModel):
 
     def reload_identity(self) -> bool:
         """(Re)load the enrolled identity and key from disk; returns True when usable."""
+        usable, identity_changed = self._reload_identity_locked()
+        if identity_changed:
+            # Notify outside the non-reentrant lock: subscribers may run inline on the GUI thread.
+            self._set_heartbeat_result(None, identity_changed=True)
+        return usable
+
+    def _reload_identity_locked(self) -> tuple[bool, bool]:
         with self._lock:
             previous = self.identity
             self._capabilities = ()
@@ -156,25 +163,19 @@ class BackendModel(BaseModel):
             identity, key = load_credentials(self._store)
             if identity is None or not identity.is_enrolled:
                 self._client.set_credentials(None, None)
-                if previous is not None:
-                    self._set_heartbeat_result(None, identity_changed=True)
                 self._logger.warning("[Backend] Not enrolled. Run `LabMango enroll --url ... --agent-uid ...`.")
-                return False
+                return False, previous is not None
             if key is None:
                 self._client.set_credentials(None, None)
-                if previous is not None:
-                    self._set_heartbeat_result(None, identity_changed=True)
                 self._logger.error(f"[Backend] Key of agent {identity.agent_uid} is missing; enroll again.")
-                return False
+                return False, previous is not None
             if previous is not None and previous.agent_uid != identity.agent_uid and self._license_outbox is not None:
                 self._license_outbox.clear()
             self._client.base_url = identity.backend_url
             self._client.verify = self._app_settings.tls_verify
             self._client.set_credentials(identity, key)
-            if previous != identity:
-                self._set_heartbeat_result(None, identity_changed=True)
             self._logger.info(f"[Backend] Agent {identity.agent_uid} on {identity.backend_key}.")
-            return True
+            return True, previous != identity
 
     def _enrolled_client(self) -> AgentApiClient:
         if not self.is_enrolled and not self.reload_identity():

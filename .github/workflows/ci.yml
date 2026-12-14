@@ -22,6 +22,9 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.11.32"
+      - name: Verify uv.lock matches the workspace packages
+        # Install steps use --frozen, which trusts the lock as is; a submodule bump must come with `uv lock`.
+        run: uv lock --check
       - name: Lint & format check
         run: |
           uv run --no-project --python 3.14 --with ruff==0.14.3 ruff check src/app src/core src/agent_cli.py src/main.py tests scripts setup_venv.py

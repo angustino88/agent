@@ -16,7 +16,16 @@ def uv_command() -> list[str]:
         return [executable]
     if importlib.util.find_spec("uv") is None:
         print("Installing uv with the current Python interpreter.", flush=True)
-        subprocess.run([sys.executable, "-m", "pip", "install", "uv"], check=True)
+        if importlib.util.find_spec("pip") is None:
+            subprocess.run([sys.executable, "-m", "ensurepip", "--upgrade"], check=False)
+        try:
+            subprocess.run([sys.executable, "-m", "pip", "install", "uv"], check=True)
+        except subprocess.CalledProcessError:
+            print(
+                "Could not install uv with pip. Install uv first (https://docs.astral.sh/uv/) and rerun this script.",
+                file=sys.stderr,
+            )
+            raise
     return [sys.executable, "-m", "uv"]
 
 

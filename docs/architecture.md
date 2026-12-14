@@ -34,10 +34,46 @@ src/
       types/              Domain types (enums and frozen dataclasses)
     view/                 Dialogs; widgets/ holds *Gui.py generated from widgets/ui/*.ui
     controller/<feature>/ One package per feature: <feature>_ctrl.py plus its helpers
-  mvc/ utils/ service_gateway/ pkgman/   Shared packages (workspace members, used by other tools)
-tools/                    Shared build and release scripts
+  mvc/ utils/ service_gateway/ pkgman/   Shared packages: separate repositories, see "Shared packages" below
+tools/                    Shared build and release scripts (separate repository)
 tests/                    pytest: agent_api, runtime, monitoring, licensing, app types, shared clients, integration
 ```
+
+## Shared packages
+
+Every folder with its own `pyproject.toml` is a **separate repository** that several tools use, not just this agent.
+In the upstream repository each one is a git submodule. In some checkouts (for example a GitHub mirror) they are
+plain folders. The root `pyproject.toml` lists them as uv workspace members, and `uv.lock` holds one resolution for all.
+
+| Folder | Package | What it provides |
+|---|---|---|
+| `src/mvc` | `mvc` | PySide6 MVC framework: controllers, models, views, router, event bus, lifecycle, tasks, threads |
+| `src/utils` | `utils` | General utilities: config files, paths, system tray, fingerprinting, Excel and database helpers |
+| `src/service_gateway` | `service_gateway` | Service gateway client and base service |
+| `src/pkgman` | `pkgman` | Package versions, update download and install |
+| `tools` | `tools` | Build, signing, packaging and release scripts |
+
+What this means when you read, review or change this repository:
+
+- **Unused here is not dead code.** Some framework modules are not imported by this agent, for example the
+  plugin system, state machine, middleware, commands, service container and task runner. Other tools use them.
+  Do not delete or "simplify" them from this repository.
+- **Fix shared code in its own repository first**, then update the submodule here. A change made only in this
+  checkout is lost at the next submodule update and does not reach the other tools. Keep agent-specific logic in
+  `src/app` or `src/core`, never in a shared package.
+- **Each package's own tests live in its repository.** The tests here cover how this agent uses the packages.
+- **Dependency pins come from the packages.** After a submodule update, run `uv lock` and commit `uv.lock`. CI runs
+  `uv lock --check`, because installs use `--frozen`, which trusts the lock as is.
+- **Agent guides inside a package** (`src/mvc/AGENTS.md` and others) are for work inside that package.
+
+Open points for the package repositories (they cannot be fixed from here):
+
+- All packages are versioned `0.0.0`, so an app cannot state which framework release it was tested with.
+  Tag releases and give each package a real version and changelog.
+- `mvc` and `utils` pin `PySide6==6.12.0` exactly. That forces every tool onto one Qt release. Libraries usually
+  declare a range (`PySide6>=6.11,<7`) and leave exact versions to each app's lock.
+- `src/utils/AGENTS.md` says the package has no PySide6, but `utils/systray.py` imports it and `utils` depends on it.
+- `utils` depends on `asammdf`, which pulls `zstd==1.5.7.3`. PyPI has yanked that release ("not thread safe").
 
 ### Features (controllers)
 
