@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from ..utils.http_client import ClientResponse
+from ._http import ClientResponse
 from .gateway import GatewayClient
 from .service import BaseGatewayService
 

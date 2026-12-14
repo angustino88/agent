@@ -51,22 +51,39 @@ class Signal:
 
     # ---- connect / disconnect -----------------------------------------------
 
+    @staticmethod
+    def _resolve(entry: weakref.WeakMethod | Callable) -> Callable | None:
+        return entry() if isinstance(entry, weakref.WeakMethod) else entry
+
+    def is_connected(self, slot: Callable) -> bool:
+        """Return ``True`` if *slot* is currently connected."""
+        return any(self._resolve(s) == slot for s in self._slots)
+
     def connect(self, slot: Callable) -> None:
-        """Connect *slot* (uses a weak reference for bound methods)."""
+        """Connect *slot* (uses a weak reference for bound methods).
+
+        Connecting the same slot twice is a no-op, so it is never called twice per emit.
+        """
         if not callable(slot):
             raise TypeError("Slot must be callable")
-        if hasattr(slot, "__self__") and slot.__self__ is not None:
+        if self.is_connected(slot):
+            return
+        if getattr(slot, "__self__", None) is not None and hasattr(slot, "__func__"):
             self._slots.append(weakref.WeakMethod(slot))
         else:
             self._slots.append(slot)
 
-    def disconnect(self, slot: Callable) -> None:
-        """Disconnect *slot*."""
+    def disconnect(self, slot: Callable) -> bool:
+        """Disconnect *slot*.  Returns ``True`` if it was connected.
+
+        Bound methods are compared by equality: ``obj.method`` creates a new
+        object on every access, so an identity check would never match.
+        """
         for s in reversed(self._slots):
-            target = s() if isinstance(s, weakref.WeakMethod) else s
-            if target is slot:
+            if self._resolve(s) == slot:
                 self._slots.remove(s)
-                break
+                return True
+        return False
 
     def disconnect_all(self) -> None:
         """Disconnect all slots."""
@@ -75,10 +92,7 @@ class Signal:
     @property
     def slot_count(self) -> int:
         """Number of currently connected (alive) slots."""
-        return sum(
-            1 for s in self._slots
-            if (s() if isinstance(s, weakref.WeakMethod) else s) is not None
-        )
+        return sum(1 for s in self._slots if self._resolve(s) is not None)
 
     # ---- blocking -----------------------------------------------------------
 
@@ -89,11 +103,11 @@ class Signal:
             with signal.blocked():
                 widget.setText("...")  # connected slots won't fire
         """
-        self._blocked = True
+        previous, self._blocked = self._blocked, True
         try:
             yield
         finally:
-            self._blocked = False
+            self._blocked = previous  # nesting-safe
 
     # ---- emit ---------------------------------------------------------------
 
@@ -109,12 +123,13 @@ class Signal:
         if not self._type_check(args):
             return
 
-        alive: list[weakref.WeakMethod | Callable] = []
-        for s in self._slots:
-            target = s() if isinstance(s, weakref.WeakMethod) else s
+        dead = False
+        # Iterate over a snapshot so slots may connect/disconnect during emit.
+        for s in list(self._slots):
+            target = self._resolve(s)
             if target is None:
-                continue  # weakref dead — skip and prune
-            alive.append(s)
+                dead = True  # weakref dead — pruned below
+                continue
             try:
                 result = target(*args)
                 if result is not None:
@@ -125,4 +140,5 @@ class Signal:
                         pass
             except Exception as exc:
                 _log.exception("Signal slot error in %r: %s", target, exc)
-        self._slots = alive
+        if dead:
+            self._slots = [s for s in self._slots if self._resolve(s) is not None]

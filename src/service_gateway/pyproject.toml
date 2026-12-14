@@ -4,13 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "service_gateway"
-version = "0.0.0"
+version = "1.0.0"
+description = "Protocol-aware gateway client and service layer (auth, token refresh, retries, package updates)."
+readme = "README.md"
 requires-python = ">=3.14"
 
 dependencies = [
     "requests>=2.32",
     "urllib3>=2.0",
-    # imports ..utils.http_client: must sit next to utils under the same parent package
+    # HTTP primitives come from utils.http_client (see service_gateway/_http.py for both layouts)
     "utils",
 ]
 
@@ -22,3 +24,6 @@ packages = ["service_gateway"]
 
 [tool.setuptools.package-dir]
 service_gateway = "."
+
+[tool.setuptools.package-data]
+service_gateway = ["py.typed"]

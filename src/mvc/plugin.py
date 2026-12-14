@@ -24,11 +24,17 @@ Usage::
 """
 from __future__ import annotations
 
+import logging
 from abc import ABCMeta, abstractmethod
-from typing import Any
 
 from .event_bus import EventBus
 from .registry import Registry
+
+_log = logging.getLogger(__name__)
+
+
+class PluginError(RuntimeError):
+    """Raised for invalid plugin graphs (missing or circular dependencies)."""
 
 
 class PluginContext:
@@ -97,16 +103,26 @@ class PluginManager:
     # ---- activation ---------------------------------------------------------
 
     def activate(self, name: str) -> None:
-        """Activate *name* and all its transitive dependencies."""
+        """Activate *name* and all its transitive dependencies.
+
+        Raises :class:`PluginError` for a missing or circular dependency, and
+        ``LookupError`` if *name* itself is not registered.
+        """
+        self._activate(name, ())
+
+    def _activate(self, name: str, chain: tuple[str, ...]) -> None:
         if name in self._active:
             return
+        if name in chain:
+            raise PluginError(f"Circular plugin dependency: {' -> '.join((*chain, name))}")
         plugin = self._plugins.get(name)
         if plugin is None:
+            if chain:
+                raise PluginError(f"Plugin '{chain[-1]}' depends on '{name}', which is not registered.")
             raise LookupError(f"Plugin '{name}' is not registered.")
         # Resolve dependencies first (topological)
         for dep in plugin.dependencies:
-            if dep not in self._active:
-                self.activate(dep)
+            self._activate(dep, (*chain, name))
         ctx = PluginContext(self._bus, self._registry)
         plugin.activate(ctx)
         self._active.append(name)
@@ -139,7 +155,8 @@ class PluginManager:
             try:
                 self._plugins[name].deactivate()
             except Exception:
-                pass
+                _log.exception("Plugin '%s' failed to deactivate", name)
+            self._bus.emit("plugin.deactivated", {"name": name})
         self._active.clear()
 
     # ---- introspection ------------------------------------------------------

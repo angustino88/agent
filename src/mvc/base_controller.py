@@ -1,4 +1,5 @@
 from __future__ import annotations
+import logging
 from abc import ABCMeta, abstractmethod
 from typing import TypeVar, Any, Callable, TYPE_CHECKING
 from .task_engine import TaskEngine
@@ -9,6 +10,8 @@ from .lifecycle import Lifecycle, State
 if TYPE_CHECKING:
     from .base_model import BaseMainModel
     from .base_view import BaseMainView
+
+_log = logging.getLogger(__name__)
 
 T = TypeVar("T", bound="BaseController")
 
@@ -82,7 +85,7 @@ class BaseController(Lifecycle, metaclass=ABCMeta):
         self.controller.bus.unsubscribe(event, handler)
         self._subscriptions = [
             (e, h) for e, h in self._subscriptions
-            if not (e == event and h is handler)
+            if not (e == event and (h is handler or h == handler))
         ]
 
     def bus_request(self, event: str, payload: Any = None, timeout: float = 2.0) -> Any:
@@ -206,7 +209,7 @@ class BaseMainController(BusMixin, TaskEngine, Lifecycle, metaclass=ABCMeta):
             try:
                 sub.teardown()
             except Exception:
-                pass
+                _log.exception("teardown step %r failed", sub)
         self._bus.clear()
         self.runner.stop()
         self._model.teardown()

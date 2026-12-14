@@ -7,6 +7,7 @@ to the department's Lab Mango backend through the signed agent API.
 - Architecture, layout, glossary and conventions: [docs/architecture.md](docs/architecture.md)
 - Backend contract, feature mapping and what changed: [docs/agent-backend-integration.md](docs/agent-backend-integration.md)
 - Build parameters: [docs/build-deployment-guide.md](docs/build-deployment-guide.md)
+- Shared framework packages (`mvc`, `utils`, `pkgman`, `service_gateway`): [docs/shared-framework.md](docs/shared-framework.md)
 
 ## Desktop development (Python 3.14)
 

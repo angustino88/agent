@@ -24,7 +24,9 @@ conventions (JWT auth, token refresh, package management).
 | `verify` | `False` (no certificate check) | `True`, or a CA bundle path for an internal CA |
 | `allow_http_fallback` | `True` (retry on `http://` when HTTPS fails) | `False`, so tokens are never sent unencrypted |
 
-Depends on the sibling `utils` package (`..utils.http_client`); both must live under the same parent package.
+Depends on the `utils` package for its HTTP primitives (`utils.http_client`). `_http.py` resolves
+them in both layouts: next to `utils` in a project tree (`src.service_gateway`) or as installed
+top-level packages (`service_gateway` + `utils`).
 
 ---
 

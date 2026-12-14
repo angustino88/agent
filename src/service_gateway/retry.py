@@ -18,7 +18,7 @@ Example usage::
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 
 @dataclass
@@ -67,6 +67,19 @@ class RetryPolicy:
     retry_on_status: tuple[int, ...] = (429, 502, 503, 504)
     retry_on_connection_error: bool = True
 
+    def __post_init__(self) -> None:
+        if self.max_retries < 0:
+            raise ValueError(f"max_retries must be >= 0, got {self.max_retries}")
+        if self.backoff_factor < 0:
+            raise ValueError(f"backoff_factor must be >= 0, got {self.backoff_factor}")
+        self.retry_on_status = tuple(self.retry_on_status)
+
+    def delay_for(self, attempt: int) -> float:
+        """Back-off delay in seconds before *attempt* (1-based); ``0`` for the first try."""
+        if self.backoff_factor <= 0 or attempt <= 1:
+            return 0.0
+        return self.backoff_factor * (2 ** (attempt - 2))
+
     def should_retry_response(self, status_code: int | None) -> bool:
         """Return ``True`` when *status_code* is in :attr:`retry_on_status`."""
         return bool(status_code and status_code in self.retry_on_status)
@@ -76,6 +89,6 @@ class RetryPolicy:
 
         No sleep is performed for the very first attempt (``attempt == 1``).
         """
-        if self.backoff_factor > 0 and attempt > 1:
-            delay = self.backoff_factor * (2 ** (attempt - 2))
+        delay = self.delay_for(attempt)
+        if delay:
             time.sleep(delay)

@@ -155,6 +155,16 @@ class _Subscription:
         """Return the handler, or *None* if the weak reference has expired."""
         return self._weak() if self._weak is not None else self._handler
 
+    def matches(self, handler: Callable) -> bool:
+        """Return ``True`` if this subscription wraps *handler*.
+
+        Uses equality rather than identity: every attribute access on an
+        instance creates a *new* bound-method object, so ``obj.m is obj.m``
+        is ``False`` while ``obj.m == obj.m`` is ``True``.
+        """
+        current = self.get()
+        return current is not None and (current is handler or current == handler)
+
     def is_alive(self) -> bool:
         return self._weak() is not None if self._weak is not None else True
 
@@ -216,11 +226,11 @@ class EventBus:
         key = str(event)   # EventDef.__str__ returns its name
         with self._lock:
             subs = self._bus[key]
-            # Deduplicate non-weak registrations by identity
-            if not weak and any(s.get() is handler for s in subs):
+            # Deduplicate registrations of the same handler (bound methods compare by ==)
+            if any(s.matches(handler) for s in subs):
                 return
             subs.append(sub)
-            subs.sort(key=lambda s: s.priority, reverse=True)
+            subs.sort(key=lambda s: s.priority, reverse=True)  # stable: FIFO within a priority
 
     def subscribe_once(
         self,
@@ -230,7 +240,7 @@ class EventBus:
         priority: int = 0,
     ) -> None:
         """Equivalent to ``subscribe(..., once=True)``."""
-        self.bus_subscribe(event, handler, priority=priority, once=True)
+        self.subscribe(event, handler, priority=priority, once=True)
 
     def unsubscribe(self, event: _EventArg, handler: Callable[[Any], None]) -> None:
         """Remove *handler* from *event*.  Silent if not registered."""
@@ -239,7 +249,11 @@ class EventBus:
             subs = self._bus.get(key)
             if subs is None:
                 return
-            self._bus[key] = [s for s in subs if s.get() is not handler]
+            remaining = [s for s in subs if s.is_alive() and not s.matches(handler)]
+            if remaining:
+                self._bus[key] = remaining
+            else:
+                del self._bus[key]
 
     def unsubscribe_all(self, event: _EventArg) -> None:
         """Remove every subscriber for *event*."""
@@ -252,8 +266,12 @@ class EventBus:
     # ------------------------------------------------------------------
 
     def _matching_keys(self, event: str) -> list[str]:
-        """Return all registered keys whose *pattern* matches *event* (plain str only)."""
-        return [key for key in self._bus if fnmatch.fnmatch(event, key)]
+        """Return all registered keys whose *pattern* matches *event* (plain str only).
+
+        ``fnmatchcase`` keeps matching case-sensitive on every OS (``fnmatch``
+        folds case on Windows only, which made routing platform-dependent).
+        """
+        return [key for key in self._bus if key == event or fnmatch.fnmatchcase(event, key)]
 
     def _snapshot(self, event: str) -> list[tuple[str, _Subscription]]:
         """Snapshot live subscriptions for *event*, pruning dead weak-refs.
@@ -276,6 +294,9 @@ class EventBus:
             except ValueError:
                 pass
 
+        # Exact and wildcard subscribers are merged, so order them globally by
+        # priority (stable sort keeps registration order within a priority).
+        result.sort(key=lambda pair: pair[1].priority, reverse=True)
         return result
 
     def _invoke(self, event: str, key: str, sub: _Subscription, payload: Any) -> Any:
@@ -286,10 +307,10 @@ class EventBus:
 
         if sub.once:
             with self._lock:
-                try:
-                    self._bus[key].remove(sub)
-                except ValueError:
-                    pass  # already removed by a concurrent emit
+                subs = self._bus.get(key)
+                if subs is None or sub not in subs:
+                    return None  # already consumed by a concurrent emit
+                subs.remove(sub)
 
         try:
             return handler(payload)
@@ -386,6 +407,11 @@ class EventBus:
         """Remove all subscriptions."""
         with self._lock:
             self._bus.clear()
+
+    def shutdown(self, wait: bool = True) -> None:
+        """Remove all subscriptions and stop the ``emit_async`` worker pool."""
+        self.clear()
+        self._executor.shutdown(wait=wait, cancel_futures=True)
 
     def __repr__(self) -> str:
         with self._lock:
