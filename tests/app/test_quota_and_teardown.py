@@ -59,3 +59,79 @@ def test_activity_ctrl_teardown_reports_offline_and_remote_session_ctrl_ends_ses
     rsc.end_session = lambda: ended.append(True)
     rsc.teardown()
     assert ended == [True]
+
+
+def test_unavailable_sharing_root_does_not_abort_monitor_initialization(tmp_path):
+    from src.app.controller.monitoring.storage_quota_monitor import StorageQuotaMonitor
+
+    sharing_root = tmp_path / "share"
+    sharing_root.touch()
+    usage_file = tmp_path / "user_storage.json"
+    monitor = StorageQuotaMonitor(str(sharing_root), str(usage_file))
+    errors = []
+    monitor.exception.connect(errors.append)
+
+    monitor.run()
+    assert isinstance(errors[0], OSError)
+    assert not usage_file.exists()
+
+    sharing_root.unlink()
+    monitor.run()
+    assert usage_file.exists()
+    assert len(errors) == 1
+
+
+def test_polling_worker_stops_during_its_interval():
+    from threading import Event
+
+    from PySide6.QtTest import QTest
+
+    from src.mvc.base_thread import BaseThread
+
+    polled = Event()
+
+    class PollingThread(BaseThread):
+        def run_user(self):
+            polled.set()
+
+    thread = PollingThread(loop=True, interval=2)
+    thread.start()
+    try:
+        assert polled.wait(timeout=2)
+        QTest.qWait(50)
+        thread.kill()
+        assert thread.wait(750)
+    finally:
+        thread.kill()
+        thread.wait(3000)
+
+
+def test_stopping_a_paused_worker_skips_its_next_poll():
+    from threading import Event
+
+    from PySide6.QtTest import QTest
+
+    from src.mvc.base_thread import BaseThread
+
+    polled = Event()
+
+    class PollingThread(BaseThread):
+        def run_user(self):
+            polled.set()
+
+    thread = PollingThread(loop=True, interval=2)
+    thread.pause()
+    thread.start()
+    try:
+        for _ in range(50):
+            if thread.has_started():
+                break
+            QTest.qWait(20)
+        assert thread.has_started()
+        assert thread.has_paused()
+        thread.kill()
+        assert thread.wait(750)
+        assert not polled.is_set()
+    finally:
+        thread.kill()
+        thread.wait(3000)

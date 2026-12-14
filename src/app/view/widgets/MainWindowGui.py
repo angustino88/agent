@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'MainWindowGui.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.12.0
+## Created by: Qt User Interface Compiler version 6.11.0
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -123,7 +123,7 @@ class Ui_MainWindow(object):
 
         self.computer_name_edit = QLineEdit(self.workstation_card)
         self.computer_name_edit.setObjectName(u"computer_name_edit")
-        self.computer_name_edit.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.computer_name_edit.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.computer_name_edit.setReadOnly(True)
 
         self.host_col.addWidget(self.computer_name_edit)
@@ -147,7 +147,7 @@ class Ui_MainWindow(object):
 
         self.computer_ip_edit = QLineEdit(self.workstation_card)
         self.computer_ip_edit.setObjectName(u"computer_ip_edit")
-        self.computer_ip_edit.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.computer_ip_edit.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.computer_ip_edit.setReadOnly(True)
 
         self.ip_col.addWidget(self.computer_ip_edit)
@@ -161,10 +161,24 @@ class Ui_MainWindow(object):
 
         self.content_layout.addWidget(self.workstation_card)
 
+        self.tools_heading = QHBoxLayout()
+        self.tools_heading.setObjectName(u"tools_heading")
         self.actions_eyebrow = QLabel(self.centralwidget)
         self.actions_eyebrow.setObjectName(u"actions_eyebrow")
 
-        self.content_layout.addWidget(self.actions_eyebrow)
+        self.tools_heading.addWidget(self.actions_eyebrow)
+
+        self.tools_heading_spacer = QSpacerItem(16, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.tools_heading.addItem(self.tools_heading_spacer)
+
+        self.operator_access_hint = QLabel(self.centralwidget)
+        self.operator_access_hint.setObjectName(u"operator_access_hint")
+
+        self.tools_heading.addWidget(self.operator_access_hint)
+
+
+        self.content_layout.addLayout(self.tools_heading)
 
         self.actions_grid = QGridLayout()
         self.actions_grid.setObjectName(u"actions_grid")
@@ -248,10 +262,7 @@ class Ui_MainWindow(object):
 
         self.content_layout.addLayout(self.actions_grid)
 
-        self.bottom_content_spacer = QSpacerItem(20, 6, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
-
-        self.content_layout.addItem(self.bottom_content_spacer)
-
+        self.content_layout.setStretch(2, 1)
 
         self.outer_layout.addLayout(self.content_layout)
 
@@ -261,6 +272,11 @@ class Ui_MainWindow(object):
         self.footer_layout.setSpacing(8)
         self.footer_layout.setObjectName(u"footer_layout")
         self.footer_layout.setContentsMargins(18, 7, 18, 7)
+        self.backend_caption = QLabel(self.footer_bar)
+        self.backend_caption.setObjectName(u"backend_caption")
+
+        self.footer_layout.addWidget(self.backend_caption)
+
         self.backend_status_dot = QLabel(self.footer_bar)
         self.backend_status_dot.setObjectName(u"backend_status_dot")
 
@@ -290,11 +306,17 @@ class Ui_MainWindow(object):
         self.menuHelp = QMenu(self.menubar)
         self.menuHelp.setObjectName(u"menuHelp")
         MainWindow.setMenuBar(self.menubar)
+#if QT_CONFIG(shortcut)
+        self.label.setBuddy(self.computer_name_edit)
+        self.label_2.setBuddy(self.computer_ip_edit)
+#endif // QT_CONFIG(shortcut)
         QWidget.setTabOrder(self.session_info_btn, self.health_check_btn)
         QWidget.setTabOrder(self.health_check_btn, self.device_monitor_btn)
         QWidget.setTabOrder(self.device_monitor_btn, self.server_config_btn)
         QWidget.setTabOrder(self.server_config_btn, self.log_check_btn)
         QWidget.setTabOrder(self.log_check_btn, self.settings_btn)
+        QWidget.setTabOrder(self.settings_btn, self.computer_name_edit)
+        QWidget.setTabOrder(self.computer_name_edit, self.computer_ip_edit)
 
         self.menubar.addAction(self.menuHelp.menuAction())
         self.menuHelp.addAction(self.user_manual_action)
@@ -333,6 +355,8 @@ class Ui_MainWindow(object):
         self.computer_ip_edit.setProperty(u"role", QCoreApplication.translate("MainWindow", u"flat-field", None))
         self.actions_eyebrow.setText(QCoreApplication.translate("MainWindow", u"Tools", None))
         self.actions_eyebrow.setProperty(u"role", QCoreApplication.translate("MainWindow", u"section-label", None))
+        self.operator_access_hint.setText(QCoreApplication.translate("MainWindow", u"Disabled tools require operator access", None))
+        self.operator_access_hint.setProperty(u"role", QCoreApplication.translate("MainWindow", u"caption", None))
 #if QT_CONFIG(tooltip)
         self.session_info_btn.setToolTip(QCoreApplication.translate("MainWindow", u"View active session and booking details", None))
 #endif // QT_CONFIG(tooltip)
@@ -354,7 +378,7 @@ class Ui_MainWindow(object):
         self.server_config_btn.setText(QCoreApplication.translate("MainWindow", u"  Server Config", None))
         self.server_config_btn.setProperty(u"variant", QCoreApplication.translate("MainWindow", u"tile", None))
 #if QT_CONFIG(tooltip)
-        self.log_check_btn.setToolTip(QCoreApplication.translate("MainWindow", u"Open the agent system log file", None))
+        self.log_check_btn.setToolTip(QCoreApplication.translate("MainWindow", u"Export session and activity logs and open their folder", None))
 #endif // QT_CONFIG(tooltip)
         self.log_check_btn.setText(QCoreApplication.translate("MainWindow", u"  View Logs", None))
         self.log_check_btn.setProperty(u"variant", QCoreApplication.translate("MainWindow", u"tile", None))
@@ -364,6 +388,8 @@ class Ui_MainWindow(object):
         self.settings_btn.setText(QCoreApplication.translate("MainWindow", u"  Settings", None))
         self.settings_btn.setProperty(u"variant", QCoreApplication.translate("MainWindow", u"tile", None))
         self.footer_bar.setProperty(u"role", QCoreApplication.translate("MainWindow", u"status-footer", None))
+        self.backend_caption.setText(QCoreApplication.translate("MainWindow", u"Backend", None))
+        self.backend_caption.setProperty(u"role", QCoreApplication.translate("MainWindow", u"footer-text", None))
         self.backend_status_dot.setText("")
         self.backend_status_dot.setProperty(u"role", QCoreApplication.translate("MainWindow", u"status-dot", None))
         self.backend_status_dot.setProperty(u"state", QCoreApplication.translate("MainWindow", u"idle", None))

@@ -1,5 +1,8 @@
-import webbrowser
 from pathlib import Path
+
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
+
 from src.mvc.slot_guard import slot_guard
 from src.mvc.base_controller import BaseController
 
@@ -40,10 +43,8 @@ class LogCheckCtrl(BaseController):
         return Path(self.model.config_model.app_config.LOG_DIR)
 
     def _open_dir(self, path: Path):
-        try:
-            webbrowser.open(str(path.resolve()))
-        except Exception as e:
-            raise RuntimeError(f"Failed to open log directory: {e}") from e
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.resolve()))):
+            raise RuntimeError(f"Could not open the logs folder: {path}")
 
     #====================================================================
     # Public / slots

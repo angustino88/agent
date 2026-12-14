@@ -137,15 +137,13 @@ def _is_usable_ipv4(addr: str) -> bool:
 
 
 def _probe_udp_source_ip(host: str, port: int) -> Optional[str]:
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        sock.connect((host, port))
-        candidate = sock.getsockname()[0]
-        return candidate if _is_usable_ipv4(candidate) else None
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect((host, port))
+            candidate = sock.getsockname()[0]
     except OSError:
         return None
-    finally:
-        sock.close()
+    return candidate if _is_usable_ipv4(candidate) else None
 
 
 def detect_primary_ipv4(backend_url: str = "") -> Optional[str]:

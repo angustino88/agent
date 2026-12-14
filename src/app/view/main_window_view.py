@@ -1,9 +1,16 @@
-from PySide6.QtWidgets import QMainWindow
+from datetime import datetime
+from html import escape
 
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QMainWindow, QSystemTrayIcon
+
+from src.app.view.ui_dispatch import UiDispatcher
 from src.app.view.widgets.MainWindowGui import Ui_MainWindow
 from src.mvc.base_view import BaseView
 from src.mvc.event_logger import log_events
 from src.utils.metaclass import metaclass_factory
+
+_SESSION_LABEL_WIDTH = 198
 
 
 def _repolish(widget) -> None:
@@ -19,78 +26,96 @@ class MainWindowView(QMainWindow, BaseView, metaclass=metaclass_factory(QMainWin
         super().__init__()
         self.ui = Ui_MainWindow()
         self.ui.setupUi(self)
+        self._tray_enabled = True
+        self._dispatch = UiDispatcher(self)
+        self.ui.session_status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.ui.session_status_label.setMaximumWidth(_SESSION_LABEL_WIDTH)
+        self.set_admin_enabled(False)
+        self.ui.session_info_btn.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def init(self):
-        self._app_config = self.model.config_model.app_config
-        self._computer_model = self.model.computer_model
+        app_config = self.model.config_model.app_config
         self._backend_model = self.model.backend_model
-        self._computer_name = self._computer_model.computer_name
-        self._computer_ip = self._computer_model.computer_ip
-        self._ui_init()
+        self._tray_enabled = app_config.SYS_TRAY_ENABLED
+        self.setWindowTitle(f"{app_config.APP_DISPLAY_NAME} Agent")
+        computer = self.model.computer_model
+        hostname = computer.computer_name or "-"
+        self.ui.computer_name_edit.setText(hostname)
+        self.ui.computer_name_edit.setCursorPosition(0)
+        self.ui.computer_name_edit.setToolTip(hostname)
+        self.ui.computer_ip_edit.setText(computer.computer_ip or "-")
+        self.ui.version_label.setText(f"v{app_config.APP_VERSION}")
 
-    def _ui_init(self):
-        self.setWindowTitle(f"{self._app_config.APP_DISPLAY_NAME} Agent")
-        self.ui.computer_name_edit.setText(self._computer_name or "-")
-        self.ui.computer_ip_edit.setText(self._computer_ip or "-")
-        self.ui.version_label.setText(f"v{self._app_config.APP_VERSION}")
-
-        enrolled = self._backend_model.is_enrolled
-        self.set_backend_status(enrolled=enrolled, online=self._backend_model.last_heartbeat_ok)
+        self.bind_model("backend:connection", lambda _: self._dispatch.invoke(self._refresh_backend_status))
+        self._refresh_backend_status()
         self.set_session_status(None)
+        self.set_admin_enabled(bool(getattr(app_config, "IS_DEVELOPMENT", False)))
 
-        # Deny-by-default for admin actions unless running in development/debug mode.
-        initial_admin = bool(getattr(self._app_config, "IS_DEVELOPMENT", False))
-        self.set_admin_enabled(initial_admin)
+    def _refresh_backend_status(self) -> None:
+        self.set_backend_status(
+            enrolled=self._backend_model.is_enrolled,
+            online=self._backend_model.last_heartbeat_ok,
+            accepted_at=self._backend_model.last_heartbeat_at,
+        )
 
-    # =========================================================================
-    # Public
-    # =========================================================================
-
-    def set_backend_status(self, *, enrolled: bool, online: bool | None) -> None:
-        dot = self.ui.backend_status_dot
-        label = self.ui.backend_status_label
+    def set_backend_status(
+        self, *, enrolled: bool, online: bool | None, accepted_at: datetime | None = None
+    ) -> None:
         if not enrolled:
             state = "warn"
             text = "Not enrolled"
-            tip = "Agent is not enrolled. Run `LabMango enroll` as administrator."
+            detail = "A lab operator can enroll this workstation."
         elif online is True:
             state = "ok"
             text = "Online"
-            tip = "Connected to Lab Mango backend."
+            detail = "The Lab Mango backend accepted the latest heartbeat."
         elif online is False:
             state = "error"
             text = "Offline"
-            tip = "Backend unreachable — retrying automatically."
+            detail = "The latest heartbeat failed. The agent retries automatically."
         else:
             state = "info"
-            text = "Enrolled"
-            tip = "Agent enrolled; waiting for heartbeat."
+            text = "Connecting"
+            detail = "This workstation is enrolled and awaiting its first heartbeat."
+        if enrolled and accepted_at is not None:
+            detail += f"\nLast accepted heartbeat at {accepted_at:%Y-%m-%d %H:%M:%S} (local time)."
+
+        dot = self.ui.backend_status_dot
+        label = self.ui.backend_status_label
         dot.setProperty("state", state)
-        dot.setToolTip(tip)
+        dot.setToolTip(detail)
         label.setText(text)
-        label.setToolTip(tip)
+        label.setToolTip(detail)
+        self.ui.backend_caption.setToolTip(detail)
         _repolish(dot)
 
     def set_session_status(self, session, minutes_left: int | None = None) -> None:
         dot = self.ui.session_status_dot
         label = self.ui.session_status_label
         if session is None:
-            dot.setProperty("state", "idle")
-            label.setText("Idle")
-            self.ui.session_badge.setToolTip("No active remote session.")
+            state = "idle"
+            text = "Idle"
+            detail = "No active remote session."
         else:
-            user = session.remote_user_display_name or session.remote_user
-            if minutes_left is not None:
-                h, m = divmod(max(0, int(minutes_left)), 60)
-                time_str = f"{h}h {m:02d}m" if h else f"{m}m"
-                label.setText(f"{user} · {time_str}")
-                state = "error" if minutes_left <= 5 else ("warn" if minutes_left <= 10 else "ok")
-            else:
-                mode = "Admin" if session.is_admin_session else ("Booked" if session.has_booking else "Temporary")
-                label.setText(f"{user} · {mode}")
+            user = session.remote_user_display_name or session.remote_user or "Signed-in user"
+            if minutes_left is None:
+                status = "Operator" if session.is_admin_session else ("Booked" if session.has_booking else "Temporary")
                 state = "info" if session.is_admin_session else "ok"
-            dot.setProperty("state", state)
-            self.ui.session_badge.setToolTip(f"Active session: {user}")
+                detail = f"{user} · {status}"
+            else:
+                h, m = divmod(max(0, int(minutes_left)), 60)
+                status = f"{h}h {m:02d}m" if h else f"{m}m"
+                state = "error" if minutes_left <= 5 else ("warn" if minutes_left <= 10 else "ok")
+                detail = f"{user} · {status} remaining"
+            suffix = f" · {status}"
+            metrics = label.fontMetrics()
+            available = _SESSION_LABEL_WIDTH - metrics.horizontalAdvance(suffix)
+            text = metrics.elidedText(user, Qt.TextElideMode.ElideRight, available) + suffix
+
+        dot.setProperty("state", state)
+        label.setText(text)
+        label.setAccessibleName(detail)
+        self.ui.session_badge.setToolTip(f"<p>{escape(detail)}</p>")
         _repolish(dot)
 
     def set_admin_enabled(self, enabled: bool) -> None:
@@ -100,6 +125,7 @@ class MainWindowView(QMainWindow, BaseView, metaclass=metaclass_factory(QMainWin
         self.ui.device_monitor_btn.setEnabled(enabled)
         self.ui.log_check_btn.setEnabled(enabled)
         self.ui.health_check_btn.setEnabled(enabled)
+        self.ui.operator_access_hint.setVisible(not enabled)
 
     def restore_and_focus_window(self) -> None:
         if self.isMinimized() or not self.isVisible():
@@ -109,4 +135,7 @@ class MainWindowView(QMainWindow, BaseView, metaclass=metaclass_factory(QMainWin
 
     def closeEvent(self, event):
         event.ignore()
-        self.hide()
+        if self._tray_enabled and QSystemTrayIcon.isSystemTrayAvailable():
+            self.hide()
+        else:
+            self.showMinimized()

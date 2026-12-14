@@ -24,5 +24,4 @@ class TaskScheduleConfig:
 
     # Local
     STORAGE_QUOTA_MONITOR = Schedule(type="interval", every=12, unit="hours", run_at_start=True)
-    HEALTH_PING = Schedule(type="interval", every=10, unit="minutes")
     AUTO_UPDATE = Schedule(type="interval", every=60, unit="minutes", run_at_start=True)

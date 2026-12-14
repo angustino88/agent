@@ -2,24 +2,21 @@ import traceback
 from typing import Optional
 
 from src.app.controller.health_check.health_check_thread import HealthCheckThread
-from src.app.model.config.task_schedule_config import TaskScheduleConfig
 from src.app.view.ui_dispatch import UiDispatcher
 from src.mvc.base_controller import BaseController
 from src.mvc.slot_guard import slot_guard
-from src.mvc.task_schedule import task
 
 
 class HealthCheckCtrl(BaseController):
     def __init__(self):
         """
-        Controller for on-demand / periodic health checks.
+        Controller for on-demand health checks.
         Thread is created lazily and reused while running.
         """
         super().__init__()
         self._initialized = False
         self._logger = None
         self._health_info_view = None
-        self._main_window_view = None
         self._backend_model = None
         self._gateway_model = None
         self._ui: Optional[UiDispatcher] = None
@@ -30,19 +27,15 @@ class HealthCheckCtrl(BaseController):
             return self
         self._logger = self.model.logging_model.system_logger
         self._health_info_view = self.view.health_info_view
-        self._main_window_view = self.view.main_window_view
         self._backend_model = self.model.backend_model
         self._gateway_model = self.model.gateway_model
         self._ui = UiDispatcher(self._health_info_view)
 
-        self._main_window_view.ui.health_check_btn.clicked.connect(self.show_dialog)
+        self.view.main_window_view.ui.health_check_btn.clicked.connect(self.show_dialog)
         if hasattr(self._health_info_view.ui, "rerun_btn"):
             self._health_info_view.ui.rerun_btn.clicked.connect(self.rerun)
         if hasattr(self._health_info_view.ui, "close_btn"):
             self._health_info_view.ui.close_btn.clicked.connect(self._health_info_view.close)
-        if hasattr(self._health_info_view, "closed"):
-            self._health_info_view.closed.connect(lambda: self._stop_thread(announce=False))
-
         self._initialized = True
         return self
 
@@ -58,7 +51,7 @@ class HealthCheckCtrl(BaseController):
         return self._health_check_thread is not None and self._health_check_thread.isRunning()
 
     def _start_thread(self, clear_view: bool = True):
-        if self._is_thread_running():
+        if self._health_check_thread is not None:
             self._health_info_view.show()
             self._health_info_view.raise_()
             self._health_info_view.activateWindow()
@@ -119,7 +112,7 @@ class HealthCheckCtrl(BaseController):
             return
         try:
             self._health_check_thread.kill()
-            self._health_check_thread.wait(3000)
+            self._health_check_thread.wait()
             if announce and self._health_info_view:
                 self._health_info_view.console("Health check stopped.")
         except Exception as e:
@@ -140,19 +133,6 @@ class HealthCheckCtrl(BaseController):
         """Call on application exit."""
         self._stop_thread(announce=False)
 
-    @task(schedule=TaskScheduleConfig.HEALTH_PING, heavy=True)
-    def periodic_health_ping(self):
-        if not self._initialized:
-            return
-        try:
-            enrolled = self._backend_model.is_enrolled
-            alive = self._backend_model.check_alive() if enrolled else False
-            if self._ui is not None and hasattr(self._main_window_view, "set_backend_status"):
-                self._ui.invoke(lambda: self._main_window_view.set_backend_status(enrolled=enrolled, online=alive))
-            return "Backend alive" if alive else "Backend not responding"
-        except Exception as e:
-            self._logger.warning(f"[HealthCheck] Periodic ping failed: {e}")
-
     # ------------------------------------------------------------------ slots
 
     @slot_guard(on_exception=_handle_exception)
@@ -163,7 +143,6 @@ class HealthCheckCtrl(BaseController):
     @slot_guard(on_exception=_handle_exception)
     def rerun(self):
         """Explicit rerun requested by user."""
-        self._stop_thread(announce=False)
         self._start_thread(clear_view=True)
 
     @slot_guard(on_exception=_handle_exception)

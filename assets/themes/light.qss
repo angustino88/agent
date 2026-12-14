@@ -161,12 +161,10 @@ QLineEdit[role="flat-field"] {
 QLineEdit[role="flat-field"]:hover {
     background-color: @bg-panel;
     border-color: @border;
-    padding: 2px 6px;
 }
 QLineEdit[role="flat-field"]:focus {
     background-color: @bg-window;
-    border-color: @border-strong;
-    padding: 2px 6px;
+    border-color: @accent;
 }
 QLineEdit[invalid="true"],
 QDateTimeEdit[invalid="true"],
@@ -437,8 +435,8 @@ QPushButton[variant="tile"] {
     background-color: @bg-window;
     border: 1px solid @border;
     border-radius: 10px;
-    padding: 11px 14px;
-    min-height: 48px;
+    padding: 8px 14px;
+    min-height: 36px;
     text-align: left;
     font-family: @font-family;
     font-size: @fs-base;
@@ -449,6 +447,9 @@ QPushButton[variant="tile"]:hover {
     border-color: @accent;
     background-color: @accent-tint;
 }
+QPushButton[variant="tile"]:focus {
+    border-color: @accent;
+}
 QPushButton[variant="tile"]:pressed {
     background-color: @bg-elevated;
     border-color: @accent-pressed;
@@ -457,7 +458,7 @@ QPushButton[variant="tile"]:pressed {
 QPushButton[variant="tile"]:disabled {
     background-color: @bg-elevated;
     border-color: @divider;
-    color: @text-disabled;
+    color: @text-chrome-dim;
 }
 
 QPushButton[variant="compact"] {

@@ -24,7 +24,7 @@ jobs:
           version: "0.11.32"
       - name: Lint & format check
         run: |
-          uv run --no-project --python 3.14 --with ruff==0.14.3 ruff check src/app src/core src/agent_cli.py src/main.py tests
+          uv run --no-project --python 3.14 --with ruff==0.14.3 ruff check src/app src/core src/agent_cli.py src/main.py tests scripts setup_venv.py
           uv run --no-project --python 3.14 --with ruff==0.14.3 ruff format --check src/core src/agent_cli.py tests
       - name: Unit tests (Qt-free core, runtime, CLI)
         run: |
@@ -59,9 +59,11 @@ jobs:
           version: "0.11.32"
       - name: Install workspace
         run: uv sync --python 3.14 --all-packages --frozen
+      - name: Verify generated Qt forms
+        run: uv run --no-sync python scripts/compile_ui.py --check
       - name: Lint (agent API, runtime, CLI, app, tests)
         run: |
-          uv run ruff check src/app src/core src/agent_cli.py src/main.py tests
+          uv run ruff check src/app src/core src/agent_cli.py src/main.py tests scripts setup_venv.py
           uv run ruff format --check src/core src/agent_cli.py tests
       - name: Tests
         run: uv run pytest -q

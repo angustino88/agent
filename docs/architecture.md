@@ -1,6 +1,6 @@
 # Agent architecture and conventions
 
-The Lab Mango agent runs on each lab computer (Windows). It gates logins with a booking code or a
+The Lab Mango agent runs on lab workstations. It gates logins with a booking code or a
 user OTP, times the session, reports live activity, remote sessions and USB devices to the
 department backend, and keeps itself updated through the service gateway.
 
@@ -55,6 +55,7 @@ tests/                    pytest: agent_api, runtime, monitoring, licensing, app
 
 | Event / request | Payload | Emitted by → used by |
 |---|---|---|
+| `backend:connection` | Latest heartbeat result (`True`, `False`, or `None` while connecting) | `BackendModel` → workstation dashboard via `UiDispatcher` |
 | `session:start` | `(LoginInfo, Booking or None)` | `LoginCtrl` → `RemoteSessionCtrl` |
 | `session:started` | `RemoteSession` | `RemoteSessionCtrl` → `ActivityCtrl` |
 | `session:end` | — | `LoginCtrl` → `RemoteSessionCtrl` |

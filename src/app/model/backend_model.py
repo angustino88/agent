@@ -137,10 +137,16 @@ class BackendModel(BaseModel):
     def last_heartbeat_at(self) -> Optional[datetime]:
         return self._last_heartbeat_at
 
+    def _set_heartbeat_result(self, online: bool | None, *, identity_changed: bool = False) -> None:
+        if identity_changed:
+            self._last_heartbeat_at = None
+        # Every successful heartbeat refreshes the dashboard timestamp.
+        self.set_field("_last_heartbeat_ok", online, event="backend:connection", force=identity_changed or online is True)
+
     def reload_identity(self) -> bool:
         """(Re)load the enrolled identity and key from disk; returns True when usable."""
         with self._lock:
-            previous_uid = self.identity.agent_uid if self.identity else None
+            previous = self.identity
             self._capabilities = ()
             self._capabilities_read_at = 0.0
             self._license_checks_etag = ""
@@ -150,17 +156,23 @@ class BackendModel(BaseModel):
             identity, key = load_credentials(self._store)
             if identity is None or not identity.is_enrolled:
                 self._client.set_credentials(None, None)
+                if previous is not None:
+                    self._set_heartbeat_result(None, identity_changed=True)
                 self._logger.warning("[Backend] Not enrolled. Run `LabMango enroll --url ... --agent-uid ...`.")
                 return False
             if key is None:
                 self._client.set_credentials(None, None)
+                if previous is not None:
+                    self._set_heartbeat_result(None, identity_changed=True)
                 self._logger.error(f"[Backend] Key of agent {identity.agent_uid} is missing; enroll again.")
                 return False
-            if previous_uid and previous_uid != identity.agent_uid and self._license_outbox is not None:
+            if previous is not None and previous.agent_uid != identity.agent_uid and self._license_outbox is not None:
                 self._license_outbox.clear()
             self._client.base_url = identity.backend_url
             self._client.verify = self._app_settings.tls_verify
             self._client.set_credentials(identity, key)
+            if previous != identity:
+                self._set_heartbeat_result(None, identity_changed=True)
             self._logger.info(f"[Backend] Agent {identity.agent_uid} on {identity.backend_key}.")
             return True
 
@@ -198,13 +210,13 @@ class BackendModel(BaseModel):
         if now_mono < self._heartbeat_not_before:
             return False
         if not self.is_enrolled and not self.reload_identity():
-            self._last_heartbeat_ok = False
+            self._set_heartbeat_result(False)
             self._update_runtime_state(state=RunnerLifecycleState.NOT_ENROLLED, last_heartbeat_ok=False)
             return False
         try:
             self._client.heartbeat(agent_version=str(self._app_config.APP_VERSION))
         except agent_errors.Unauthenticated as e:
-            self._last_heartbeat_ok = False
+            self._set_heartbeat_result(False)
             delay = self._heartbeat_tracker.record_failure(str(e), is_auth_error=True)
             self._heartbeat_not_before = time.monotonic() + delay
             lifecycle = (
@@ -223,7 +235,7 @@ class BackendModel(BaseModel):
             )
             return False
         except agent_errors.AgentApiError as e:
-            self._last_heartbeat_ok = False
+            self._set_heartbeat_result(False)
             delay = self._heartbeat_tracker.record_failure(str(e), retry_after=e.retry_after)
             self._heartbeat_not_before = time.monotonic() + delay
             self._logger.warning(f"[Backend] Heartbeat failed (retry in {delay:.0f}s): {e}")
@@ -236,8 +248,8 @@ class BackendModel(BaseModel):
             return False
         self._heartbeat_tracker.record_success()
         self._heartbeat_not_before = 0.0
-        self._last_heartbeat_ok = True
         self._last_heartbeat_at = datetime.now()
+        self._set_heartbeat_result(True)
         self.flush_session_logs()
         self.flush_license_reports()
         self._update_runtime_state(

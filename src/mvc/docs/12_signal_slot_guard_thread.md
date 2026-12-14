@@ -238,6 +238,11 @@ thread.resume()             # resume from pause
 thread.kill()               # request stop
 ```
 
+`QMutex` guards the worker state and Qt's `QWaitCondition` releases it while waiting.
+`kill()` wakes a paused thread or one waiting for the next polling interval.
+When `run_user()` is active, it can finish its work or check
+`isInterruptionRequested()` between operations.
+
 ## Connecting in a Controller
 
 ```python

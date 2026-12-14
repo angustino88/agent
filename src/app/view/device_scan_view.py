@@ -1,6 +1,6 @@
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import QApplication, QDialog, QHeaderView, QMessageBox, QTableWidgetItem
+from PySide6.QtWidgets import QApplication, QDialog, QHeaderView, QTableWidgetItem
 
 from src.app.theme import tokens
 from src.app.view.widgets.DeviceScanGui import Ui_DeviceScanDialog
@@ -22,7 +22,6 @@ class DeviceScanView(QDialog, BaseView, metaclass=metaclass_factory(QDialog, Bas
         super().__init__()
         self.ui = Ui_DeviceScanDialog()
         self.ui.setupUi(self)
-        self._scan_active = False
         self._configure_widgets()
 
     def init(self):
@@ -89,14 +88,12 @@ class DeviceScanView(QDialog, BaseView, metaclass=metaclass_factory(QDialog, Bas
             QTimer.singleShot(1500, lambda: self.ui.copy_log_btn.setText("Copy Log"))
 
     def set_scan_active(self):
-        self._scan_active = True
         self.ui.scan_btn.setText("Stop Live Scan")
         self.ui.scan_btn.setEnabled(True)
         self.ui.scan_btn.setProperty("variant", "danger-outline")
         _repolish(self.ui.scan_btn)
 
     def set_scan_inactive(self):
-        self._scan_active = False
         self.ui.scan_btn.setText("Start Live Scan")
         self.ui.scan_btn.setEnabled(True)
         self.ui.scan_btn.setProperty("variant", "secondary")
@@ -148,15 +145,3 @@ class DeviceScanView(QDialog, BaseView, metaclass=metaclass_factory(QDialog, Bas
         else:
             dot.setProperty("state", "warn")
         _repolish(dot)
-
-    def closeEvent(self, event):
-        if self._scan_active:
-            QMessageBox.warning(
-                self,
-                "Live Scan Active",
-                "Please stop the live USB scan before closing this window.",
-                QMessageBox.StandardButton.Ok,
-            )
-            event.ignore()
-        else:
-            event.accept()

@@ -44,7 +44,7 @@
      <number>0</number>
     </property>
     <item>
-     <layout class="QVBoxLayout" name="content_layout">
+     <layout class="QVBoxLayout" name="content_layout" stretch="0,0,1">
       <property name="spacing">
        <number>14</number>
       </property>
@@ -217,6 +217,9 @@
                <property name="text">
                 <string>Hostname</string>
                </property>
+               <property name="buddy">
+                <cstring>computer_name_edit</cstring>
+               </property>
                <property name="role" stdset="0">
                 <string>caption</string>
                </property>
@@ -225,7 +228,7 @@
              <item>
               <widget class="QLineEdit" name="computer_name_edit">
                <property name="focusPolicy">
-                <enum>Qt::FocusPolicy::ClickFocus</enum>
+                <enum>Qt::FocusPolicy::StrongFocus</enum>
                </property>
                <property name="text">
                 <string>-</string>
@@ -260,6 +263,9 @@
                <property name="text">
                 <string>IP Address</string>
                </property>
+               <property name="buddy">
+                <cstring>computer_ip_edit</cstring>
+               </property>
                <property name="role" stdset="0">
                 <string>caption</string>
                </property>
@@ -268,7 +274,7 @@
              <item>
               <widget class="QLineEdit" name="computer_ip_edit">
                <property name="focusPolicy">
-                <enum>Qt::FocusPolicy::ClickFocus</enum>
+                <enum>Qt::FocusPolicy::StrongFocus</enum>
                </property>
                <property name="text">
                 <string>-</string>
@@ -289,14 +295,41 @@
        </widget>
       </item>
       <item>
-       <widget class="QLabel" name="actions_eyebrow">
-        <property name="text">
-         <string>Tools</string>
-        </property>
-        <property name="role" stdset="0">
-         <string>section-label</string>
-        </property>
-       </widget>
+       <layout class="QHBoxLayout" name="tools_heading">
+        <item>
+         <widget class="QLabel" name="actions_eyebrow">
+          <property name="text">
+           <string>Tools</string>
+          </property>
+          <property name="role" stdset="0">
+           <string>section-label</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <spacer name="tools_heading_spacer">
+          <property name="orientation">
+           <enum>Qt::Orientation::Horizontal</enum>
+          </property>
+          <property name="sizeHint" stdset="0">
+           <size>
+            <width>16</width>
+            <height>0</height>
+           </size>
+          </property>
+         </spacer>
+        </item>
+        <item>
+         <widget class="QLabel" name="operator_access_hint">
+          <property name="text">
+           <string>Disabled tools require operator access</string>
+          </property>
+          <property name="role" stdset="0">
+           <string>caption</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
       </item>
       <item>
        <layout class="QGridLayout" name="actions_grid">
@@ -443,7 +476,7 @@
            </sizepolicy>
           </property>
           <property name="toolTip">
-           <string>Open the agent system log file</string>
+           <string>Export session and activity logs and open their folder</string>
           </property>
           <property name="text">
            <string>  View Logs</string>
@@ -500,19 +533,6 @@
         </item>
        </layout>
       </item>
-      <item>
-       <spacer name="bottom_content_spacer">
-        <property name="orientation">
-         <enum>Qt::Orientation::Vertical</enum>
-        </property>
-        <property name="sizeHint" stdset="0">
-         <size>
-          <width>20</width>
-          <height>6</height>
-         </size>
-        </property>
-       </spacer>
-      </item>
      </layout>
     </item>
     <item>
@@ -536,6 +556,16 @@
        <property name="bottomMargin">
         <number>7</number>
        </property>
+       <item>
+        <widget class="QLabel" name="backend_caption">
+         <property name="text">
+          <string>Backend</string>
+         </property>
+         <property name="role" stdset="0">
+          <string>footer-text</string>
+         </property>
+        </widget>
+       </item>
        <item>
         <widget class="QLabel" name="backend_status_dot">
          <property name="text">
@@ -630,6 +660,8 @@
   <tabstop>server_config_btn</tabstop>
   <tabstop>log_check_btn</tabstop>
   <tabstop>settings_btn</tabstop>
+  <tabstop>computer_name_edit</tabstop>
+  <tabstop>computer_ip_edit</tabstop>
  </tabstops>
  <resources>
   <include location="../../../../qt_embedded/resources.qrc" />
