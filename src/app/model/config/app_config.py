@@ -3,7 +3,6 @@ import sys
 from pathlib import Path
 from pydantic import BaseModel
 
-from src.utils.path import PathUtil
 from src.pkgman.version import Version
 from src.utils.config import ConfigFileManager
 from src.mvc.config import RuntimeDir, BundledPath, LogFile, ConfigFile, ServiceUrl
@@ -18,7 +17,7 @@ def _resolve_repo_root() -> Path:
         return Path(env_root)
     if getattr(sys, "frozen", False):
         return Path(sys.executable).parent
-    return Path(__file__).resolve().parents[3]
+    return Path(__file__).resolve().parents[4]
 
 
 def get_app_root() -> Path:
@@ -52,16 +51,12 @@ if os.name == "nt":
 else:
     _LOCAL_BASE = os.getenv("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
     _sys_shared = Path("/var/lib")
-    _SHARED_BASE = (
-        str(_sys_shared)
-        if os.access(_sys_shared, os.W_OK)
-        else str(Path.home() / ".local" / "share")
-    )
+    _SHARED_BASE = str(_sys_shared) if os.access(_sys_shared, os.W_OK) else _LOCAL_BASE
 
 
 def _platform_app_dir(base: str, app_name: str) -> str:
     folder = app_name if os.name == "nt" else app_name.lower()
-    return PathUtil.join(base, folder)
+    return str(Path(base) / folder)
 
 
 def is_development_mode() -> bool:
@@ -99,42 +94,42 @@ class AppConfigDynamic(BaseModel):
 
 class AppConfig(BaseModel):
     # Core paths
-    ROOT_DIR: str = get_app_root()
-    BUNDLE_DIR: BundledPath = get_bundle_dir()
+    ROOT_DIR: str = str(get_app_root())
+    BUNDLE_DIR: BundledPath = str(get_bundle_dir())
     APP_NAME: str = BuildConfig.APP_NAME
     APP_DISPLAY_NAME: str = BuildConfig.APP_DISPLAY_NAME
     APP_VERSION: Version = Version(VersionConfig.APP_VERSION)
     BUILD_COMMIT: str = BuildInfo.GIT_COMMIT
     BUILD_BRANCH: str = BuildInfo.GIT_BRANCH
     BUILD_DATE: str = BuildInfo.BUILD_DATE
-    APP_ICON: BundledPath = PathUtil.join(BUNDLE_DIR, BuildConfig.ICON_PATH)
-    ASSET_DIR: BundledPath = PathUtil.join(BUNDLE_DIR, "assets")
+    APP_ICON: BundledPath = str(Path(BUNDLE_DIR) / BuildConfig.ICON_PATH.lstrip("/\\"))
+    ASSET_DIR: BundledPath = str(Path(BUNDLE_DIR) / "assets")
 
     # Local per-user app data
     LOCAL_APP_DIR: RuntimeDir = _platform_app_dir(_LOCAL_BASE, APP_NAME)
 
     # Shared machine-wide app data (Windows: %PROGRAMDATA%\LabMango; Linux: /var/lib/labmango or ~/.local/share/labmango)
     SHARED_APP_DIR: RuntimeDir = _platform_app_dir(_SHARED_BASE, APP_NAME)
-    SHARED_INFO_DIR: RuntimeDir = PathUtil.join(SHARED_APP_DIR, "info")
-    APP_CONFIG_FILE: ConfigFile = PathUtil.join(SHARED_INFO_DIR, "app_config.yml")
+    SHARED_INFO_DIR: RuntimeDir = str(Path(SHARED_APP_DIR) / "info")
+    APP_CONFIG_FILE: ConfigFile = str(Path(SHARED_INFO_DIR) / "app_config.yml")
 
     # Logs
-    LOG_DIR: RuntimeDir = PathUtil.join(LOCAL_APP_DIR, "logs")
-    SYS_LOG_FILE: LogFile = PathUtil.join(LOG_DIR, "sys.log")
-    SESSION_LOG_FILE: LogFile = PathUtil.join(LOG_DIR, "session_log.xlsx")
-    STATUS_LOG_FILE: LogFile = PathUtil.join(LOG_DIR, "status_log.xlsx")
-    LOG_DB_FILE: LogFile = PathUtil.join(LOG_DIR, "logs.db")
+    LOG_DIR: RuntimeDir = str(Path(LOCAL_APP_DIR) / "logs")
+    SYS_LOG_FILE: LogFile = str(Path(LOG_DIR) / "sys.log")
+    SESSION_LOG_FILE: LogFile = str(Path(LOG_DIR) / "session_log.xlsx")
+    STATUS_LOG_FILE: LogFile = str(Path(LOG_DIR) / "status_log.xlsx")
+    LOG_DB_FILE: LogFile = str(Path(LOG_DIR) / "logs.db")
 
     # Settings & Info directories
-    SETTINGS_DIR: RuntimeDir = PathUtil.join(LOCAL_APP_DIR, "settings")
-    INFO_DIR: RuntimeDir = PathUtil.join(LOCAL_APP_DIR, "info")
-    APP_SETTINGS_FILE: ConfigFile = PathUtil.join(SETTINGS_DIR, "app_settings.yml")
-    USER_STORAGE_INFO_FILE: ConfigFile = PathUtil.join(SHARED_INFO_DIR, "user_storage.json")
-    USER_QUOTA_CONFIG_FILE: ConfigFile = PathUtil.join(SHARED_INFO_DIR, "user_quota_config.json")
+    SETTINGS_DIR: RuntimeDir = str(Path(LOCAL_APP_DIR) / "settings")
+    INFO_DIR: RuntimeDir = str(Path(LOCAL_APP_DIR) / "info")
+    APP_SETTINGS_FILE: ConfigFile = str(Path(SETTINGS_DIR) / "app_settings.yml")
+    USER_STORAGE_INFO_FILE: ConfigFile = str(Path(SHARED_INFO_DIR) / "user_storage.json")
+    USER_QUOTA_CONFIG_FILE: ConfigFile = str(Path(SHARED_INFO_DIR) / "user_quota_config.json")
 
     # Agent identity and backend delivery state (machine-wide; shared with the command line)
     AGENT_DIR: RuntimeDir = str(default_agent_home(APP_NAME))
-    SESSION_LOG_OUTBOX_FILE: ConfigFile = PathUtil.join(str(default_agent_home(APP_NAME)), "session_log_outbox.json")
+    SESSION_LOG_OUTBOX_FILE: ConfigFile = str(Path(AGENT_DIR) / "session_log_outbox.json")
 
     USER_MANUAL_URL: str = "https://labmango.readthedocs.io/en/latest/"
 

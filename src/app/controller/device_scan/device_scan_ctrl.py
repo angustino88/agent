@@ -54,7 +54,6 @@ class DeviceScanCtrl(BaseController):
             self._live_timer.stop()
         if self._device_scan_view.ui.scan_btn.isChecked():
             self._device_scan_view.ui.scan_btn.setChecked(False)
-            self._device_scan_view.set_scan_inactive()
 
     def _handle_exception(self, e):
         self._logger.error("".join(traceback.format_exception(type(e), e, e.__traceback__)))

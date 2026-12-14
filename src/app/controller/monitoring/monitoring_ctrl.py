@@ -96,7 +96,7 @@ class MonitoringCtrl(BaseController):
         try:
             if self._device_collector and self._device_collector.isRunning():
                 self._device_collector.kill()
-                self._device_collector.wait(3000)
+                self._device_collector.wait()
                 self._logger.info("[Devices] Collector stopped")
         except Exception as e:
             self._logger.exception(f"[Monitoring] Shutdown error: {e}")

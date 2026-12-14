@@ -1,5 +1,6 @@
 from enum import Enum
-from PySide6.QtCore import QThread, Signal, QMutex, QWaitCondition
+
+from PySide6.QtCore import QDeadlineTimer, QMutex, QMutexLocker, QThread, QWaitCondition, Signal
 
 class EHandle(Enum):
     """
@@ -38,30 +39,32 @@ class BaseThread(QThread):
         """
         super().__init__()
         self._loop = loop
-        self._interval = int(interval * 1000)  # Convert seconds to milliseconds
+        self._interval_ms = max(0, int(interval * 1000))
         self._e_handle = e_handle
         self._thread_kill = False
         self._thread_started = False
         self._last_exception = None
 
-        # Pause/Resume support
         self._mutex = QMutex()
-        self._pause_cond = QWaitCondition()
+        self._wait_condition = QWaitCondition()
         self._thread_paused = False
 
     def kill(self) -> None:
         """
-        Request the thread to stop.
+        Request the thread to stop and wake it if paused or between runs.
 
-        Note:
-            The thread may take a short time to terminate if currently executing run_user().
+        In-flight work in run_user() can finish or honor the interruption request.
         """
-        self._thread_kill = True
-        self.resume()  # Wake thread if paused
+        self.requestInterruption()
+        with QMutexLocker(self._mutex):
+            self._thread_kill = True
+            self._thread_paused = False
+            self._wait_condition.wakeAll()
 
     def pause(self) -> None:
         """Pause the thread's execution."""
-        self._thread_paused = True
+        with QMutexLocker(self._mutex):
+            self._thread_paused = True
 
     def resume(self) -> None:
         """
@@ -69,19 +72,20 @@ class BaseThread(QThread):
 
         If the thread is currently paused, it will wake immediately.
         """
-        if self._thread_paused:
-            self._thread_paused = False
-            self._mutex.lock()
-            self._pause_cond.wakeAll()
-            self._mutex.unlock()
+        with QMutexLocker(self._mutex):
+            if self._thread_paused:
+                self._thread_paused = False
+                self._wait_condition.wakeAll()
 
     def has_started(self) -> bool:
         """Return True if the thread has started."""
-        return self._thread_started
+        with QMutexLocker(self._mutex):
+            return self._thread_started
 
     def has_paused(self) -> bool:
         """Return True if the thread is currently paused."""
-        return self._thread_paused
+        with QMutexLocker(self._mutex):
+            return self._thread_paused
 
     def run_user(self) -> None:
         """
@@ -112,14 +116,15 @@ class BaseThread(QThread):
         """
         Main thread loop
         """
-        self._thread_started = True
+        with QMutexLocker(self._mutex):
+            self._thread_started = True
         try:
-            while not self._thread_kill:
-                # Handle pause
-                self._mutex.lock()
-                if self._thread_paused:
-                    self._pause_cond.wait(self._mutex)
-                self._mutex.unlock()
+            while True:
+                with QMutexLocker(self._mutex):
+                    while self._thread_paused and not self._thread_kill:
+                        self._wait_condition.wait(self._mutex)
+                    if self._thread_kill:
+                        break
 
                 # Execute user logic
                 try:
@@ -127,16 +132,14 @@ class BaseThread(QThread):
                 except Exception as e:
                     self._e_handler(e)
 
-                # Check for kill
-                if self._thread_kill:
-                    break
-
-                # Stop if not looping
                 if not self._loop:
                     break
 
-                # Loop delay
-                if self._interval > 0:
-                    QThread.msleep(self._interval)
+                # A resume notification during the delay must preserve the polling interval.
+                deadline = QDeadlineTimer(self._interval_ms)
+                with QMutexLocker(self._mutex):
+                    while not self._thread_kill and not deadline.hasExpired():
+                        self._wait_condition.wait(self._mutex, deadline)
         finally:
-            self._thread_started = False
+            with QMutexLocker(self._mutex):
+                self._thread_started = False

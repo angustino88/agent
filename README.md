@@ -8,12 +8,37 @@ to the department's Lab Mango backend through the signed agent API.
 - Backend contract, feature mapping and what changed: [docs/agent-backend-integration.md](docs/agent-backend-integration.md)
 - Build parameters: [docs/build-deployment-guide.md](docs/build-deployment-guide.md)
 
-## Quick start (development, Windows / Linux, Python 3.14)
+## Desktop development (Python 3.14)
+
+### Windows
 
 ```powershell
-python setup_venv.py                 # uv sync --all-packages --frozen into .venv
-.venv\Scripts\python.exe src\main.py   # or run_app.bat
+python setup_venv.py
+.\run_app.bat --show
 ```
+
+### Linux
+
+```sh
+python3.14 setup_venv.py
+.venv/bin/python src/main.py --show
+```
+
+The setup script syncs the locked workspace into `.venv` and uses your existing proxy and certificate settings.
+Launch with `--show` to open the workstation dashboard immediately. If a tray is available, the agent runs there
+in the background after closing the window. On desktops without a tray, closing the window minimizes it.
+
+### Edit a Qt Designer form
+
+Edit the `.ui` source under `src/app/view/widgets/ui`. Regenerate the Python form and verify all generated forms
+from the workspace environment.
+
+```sh
+uv run --no-sync python scripts/compile_ui.py MainWindowGui
+uv run --no-sync python scripts/compile_ui.py --check
+```
+
+Omit the form name to regenerate every form. Windows CI verifies the generated files and runs the Qt tests offscreen.
 
 ## Enroll & run as a service
 

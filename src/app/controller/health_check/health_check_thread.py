@@ -59,6 +59,8 @@ class HealthCheckThread(BaseThread):
             all_ok = True
             all_ok &= self.check_enrollment()
             all_ok &= self.check_services()
+            if self.isInterruptionRequested():
+                return
             self.check_licenses()
             all_ok &= self.check_runners()
             self.health_info.emit("=" * 64)
@@ -92,6 +94,8 @@ class HealthCheckThread(BaseThread):
         ]
         services_ok = True
         for name, url, alive_func in services:
+            if self.isInterruptionRequested():
+                return False
             try:
                 alive = bool(alive_func())
             except Exception:

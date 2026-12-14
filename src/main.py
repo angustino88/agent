@@ -64,7 +64,7 @@ if __name__ == "__main__" and _is_cli_invocation(sys.argv[1:]):
     sys.exit(agent_cli_main(sys.argv[1:]))
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from prj.config.builder.build_config import BuildConfig
 from src.app.controller.main_controller import MainController
@@ -115,7 +115,8 @@ class LabMangoApp(QApplication):
         self._install_signal_handlers()
         self.setQuitOnLastWindowClosed(False)
         self.aboutToQuit.connect(self._on_about_to_quit)
-        if not _should_start_in_tray(self.controller.model.config_model.app_config, sys_argv):
+        app_config = self.controller.model.config_model.app_config
+        if not (_should_start_in_tray(app_config, sys_argv) and QSystemTrayIcon.isSystemTrayAvailable()):
             self.controller.view.main_window_view.show()
 
     def _system_logger(self):
@@ -128,7 +129,8 @@ class LabMangoApp(QApplication):
         """Allow SIGINT/SIGTERM to trigger a clean Qt shutdown instead of hard termination."""
 
         def _request_quit(_signum, _frame) -> None:
-            self.quit()
+            # Queue process shutdown without invoking the window's close-to-tray policy.
+            QTimer.singleShot(0, self.exit)
 
         for sig_name in ("SIGINT", "SIGTERM", "SIGBREAK"):
             sig = getattr(signal, sig_name, None)

@@ -42,8 +42,6 @@ class StorageQuotaMonitor(QObject):
         self._root_dir = sharing_root_dir
         self._users_dir = os.path.join(sharing_root_dir, "users")
         self._quota_dir = os.path.join(sharing_root_dir, ".system", "quota")
-        os.makedirs(self._quota_dir, exist_ok=True)
-        os.makedirs(os.path.join(sharing_root_dir, ".system", "logs"), exist_ok=True)
 
     def set_default_quota(self, quota_gb: float) -> None:
         self._default_quota_gb = quota_gb
@@ -53,6 +51,8 @@ class StorageQuotaMonitor(QObject):
 
     def run(self) -> None:
         try:
+            os.makedirs(self._quota_dir, exist_ok=True)
+            os.makedirs(os.path.join(self._root_dir, ".system", "logs"), exist_ok=True)
             usage = self._measure()
             measured_at = datetime.now(timezone.utc)
             self._write_json(self._usage_file, {u: {"used": gb, "quota": self.quota_for(u)} for u, gb in usage.items()})

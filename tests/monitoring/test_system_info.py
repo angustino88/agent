@@ -44,6 +44,17 @@ def test_detect_primary_ipv4_never_returns_loopback():
         assert not ip.startswith("127.")
 
 
+def test_detect_primary_ipv4_handles_denied_udp_socket(monkeypatch):
+    from src.core.monitoring import system_info
+
+    def denied(*_):
+        raise PermissionError("socket creation denied")
+
+    monkeypatch.setattr(system_info.socket, "socket", denied)
+    monkeypatch.setattr(system_info, "psutil", None)
+    assert detect_primary_ipv4() is None
+
+
 def test_collect_system_info_with_wmi_uses_baseboard_and_converts_gpu_ram():
     class FakeWmi:
         def Win32_ComputerSystem(self):

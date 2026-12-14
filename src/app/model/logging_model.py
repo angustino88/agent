@@ -4,9 +4,9 @@ import os
 from datetime import datetime
 from logging import Logger
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from typing import Optional
 
-from src.utils.path import PathUtil
 from src.mvc.base_model import BaseModel
 from src.app.model.database.session_logger import SessionLogger
 from src.core.runtime.logging_utils import SecretRedactingFilter
@@ -99,7 +99,7 @@ class LoggingModel(BaseModel):
         """
         if file_path is None:
             # fallback simple name (no timestamp)
-            file_path = PathUtil.join(self._app_config.LOG_DIR, f"update_v{version}.log")
+            file_path = str(Path(self._app_config.LOG_DIR) / f"update_v{version}.log")
         self._update_log_file = file_path
         self._update_logger = self._create_logger(
             f"update_logger.v{version}",
@@ -143,7 +143,7 @@ class LoggingModel(BaseModel):
         """
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         filename = self._UPDATE_LOG_PATTERN.format(ver=target_version, ts=ts)
-        file_path = PathUtil.join(self._app_config.LOG_DIR, filename)
+        file_path = str(Path(self._app_config.LOG_DIR) / filename)
         self._setup_update_logger(target_version, file_path=file_path)
         if self._update_logger:
             self._update_logger.info(f"=== BEGIN UPDATE target={target_version} ts={ts} ===")

@@ -69,8 +69,10 @@ class ServerConfigView(QDialog, BaseView, metaclass=metaclass_factory(QDialog, B
         self.ui.service_gateway_backend_edit.setText(url or "-")
         self.ui.service_gateway_token_edit.setText(token or "-")
 
-    def set_otp_master_code(self, code):
-        self.ui.otp_master_code_edit.setText(code or "")
+    def set_otp_master_code(self, code: str | None, *, unavailable: bool = False) -> None:
+        field = self.ui.otp_master_code_edit
+        field.setText(code or "")
+        field.setPlaceholderText("OS credential store unavailable" if unavailable else "")
         self.ui.toggle_otp_btn.setEnabled(bool(code))
 
     def set_safe_mode(self, enabled: bool):

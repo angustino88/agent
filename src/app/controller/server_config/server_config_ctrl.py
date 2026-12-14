@@ -1,3 +1,4 @@
+from keyring.errors import NoKeyringError
 from PySide6.QtWidgets import QApplication
 
 from src.mvc.slot_guard import slot_guard
@@ -56,8 +57,12 @@ class ServerConfigCtrl(BaseController):
         self._server_config_view.set_service_gateway(self._gateway_model.url, token)
 
     def _load_otp_master_code(self):
-        code = self._credential_config.otp_master_code
-        self._server_config_view.set_otp_master_code(code)
+        try:
+            code = self._credential_config.otp_master_code
+        except NoKeyringError:
+            self._server_config_view.set_otp_master_code(None, unavailable=True)
+        else:
+            self._server_config_view.set_otp_master_code(code)
 
     def _load_safe_mode(self):
         enabled = self._app_settings.safe_mode
@@ -86,12 +91,7 @@ class ServerConfigCtrl(BaseController):
         QApplication.processEvents()
         try:
             self._gateway_model.sync_config(raise_on_error=True)
-            enrolled = self._backend_model.reload_identity()
-            if hasattr(self.view.main_window_view, "set_backend_status"):
-                self.view.main_window_view.set_backend_status(
-                    enrolled=enrolled,
-                    online=self._backend_model.last_heartbeat_ok,
-                )
+            self._backend_model.reload_identity()
             self._load_all()
         finally:
             btn.setText(orig_text)
