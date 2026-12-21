@@ -142,7 +142,22 @@ Not yet run on real Windows: the session calls (`logoff`, `lock`, the warning), 
 `cmd` / PowerShell launch of `run_command` (quoting, OEM code page) are covered by tests with fakes only. The
 process runner itself (timeout, tree kill, bounded output) is tested with real processes on Linux.
 
-**Command keys** are pinned in `command_keys.json` in the agent home, from the installer, from the
+**Who runs commands.** Only the Windows service (`service run-windows-service`, SYSTEM) runs commands by
+default; a copy started by a user from the command line or the desktop app does not, unless `enable_commands`
+is set in its `RunnerConfig` (tests, development).
+
+**Locked folder.** The files the service trusts for commands (`command_keys.json`, `command_checkpoint.json`,
+`command_journal.json`) live in `<agent home>\commands` (`src/core/commands/storage.py`). At start the service
+runs `icacls`: the agent home becomes owned by Administrators, with SYSTEM and Administrators full control and
+Users modify (the desktop app still writes its files, but no user can delete or rename `commands`); `commands`
+becomes owned by Administrators with only SYSTEM and Administrators, inherited by every file written later.
+Files from the agent home are then moved in. If any `icacls` call fails, commands are refused for that run
+(error logged). Enrolling as a non-administrator still works but cannot change the pinned keys (warning logged).
+Not yet run on real Windows. Residual: until a key is pinned, a user who rewrites `identity.json` to point at a
+server with a valid TLS certificate could have that server's key pinned by the one TLS fetch; the installer key
+(D2) closes this.
+
+**Command keys** are pinned in `commands\command_keys.json` in the agent home, from the installer, from the
 enrollment response, or by one `GET /agent/command-keys`. Network sources are used only with TLS
 verification on, and an existing pin is never replaced by a fetch. With TLS off and no installer key every
 command is refused (`no_pinned_key`). To pin a rotated key, re-enroll or install the new installer.

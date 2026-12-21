@@ -114,8 +114,8 @@ tests/                    pytest: agent_api, runtime, monitoring, licensing, app
 | `%PROGRAMDATA%\LabMango\agent\identity.json` | Agent UID, server URL, backend key, key store tier | Written by `enroll` |
 | Credential Manager `labmango_agent` / `keys\` | Ed25519 private key | Never leaves the computer |
 | `%PROGRAMDATA%\LabMango\agent\session_log_outbox.json` | Session logs not yet acknowledged | |
-| `%PROGRAMDATA%\LabMango\agent\command_keys.json` | Pinned public keys that sign backend commands, and their source | Installer, enrollment or one TLS fetch; never replaced by a fetch |
-| `%PROGRAMDATA%\LabMango\agent\command_checkpoint.json`, `command_journal.json` | The command in progress (boot time before the restart); commands handled in the last 60 min | No secrets; the envelope is not stored |
+| `%PROGRAMDATA%\LabMango\agent\commands\command_keys.json` | Pinned public keys that sign backend commands, and their source | Installer, enrollment or one TLS fetch; never replaced by a fetch |
+| `%PROGRAMDATA%\LabMango\agent\commands\command_checkpoint.json`, `command_journal.json` | The command in progress (boot time before the restart); commands handled in the last 60 min | No secrets; the envelope is not stored |
 | `%PROGRAMDATA%\LabMango\agent\observations_pnp.json`, `observations_discovery.json` | Last sequence and the pending observation batch per collector | |
 | `%LOCALAPPDATA%\LabMango\settings\app_settings.yml` | Web app URL, TLS, AD, admins, safe mode | Older files stay valid |
 | `%LOCALAPPDATA%\LabMango\logs\logs.db` | Local session and status log (SQLite) | Column names kept from earlier versions |

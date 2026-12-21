@@ -1,6 +1,6 @@
 """Command verify keys pinned on this computer (design decision D2).
 
-``<agent_home>/command_keys.json`` holds ``{"keys": [{"key_id", "public_key"}], "source", "pinned_at"}``.
+``<agent_home>/commands/command_keys.json`` (locked folder, ``storage.py``) holds ``{"keys": [{"key_id", "public_key"}], "source", "pinned_at"}``.
 Trusted sources, in order:
 
 * ``installer``: the signed installer writes the file before the first start;

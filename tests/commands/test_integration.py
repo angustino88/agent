@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from src.core.agent_api import AgentApiClient, AgentIdentity, AgentKey, FileKeyStore, IdentityStore, enroll
-from src.core.commands import PinnedCommandKeys, os_hooks
+from src.core.commands import PinnedCommandKeys, commands_dir, os_hooks
 from src.core.runtime import AgentRunner, RunnerConfig
 from tests.commands.helpers import KEY_ID, SIGNER, make_envelope, public_text
 from tests.fakes import AGENT_UID, BACKEND_KEY, FakeSession
@@ -116,7 +116,7 @@ def test_runner_fetches_keys_over_tls_claims_acks_and_restarts(tmp_path):
     assert all("X-Agent-Signature" in s.headers for s in command_requests)
     assert all("Idempotency-Key" in s.headers for s in command_requests if s.url.endswith("/actions/report"))
     assert restarts == [(30, "Restart for maintenance")]
-    assert PinnedCommandKeys(store.directory).source() == "tls_fetch"
+    assert PinnedCommandKeys(commands_dir(store.directory)).source() == "tls_fetch"
 
 
 def test_without_tls_nothing_is_pinned_and_the_command_is_refused(tmp_path):
@@ -230,7 +230,7 @@ def test_enrollment_pins_command_keys_only_over_tls(tmp_path, verify, pinned):
         client_factory=_factory(session),
     )
 
-    assert set(PinnedCommandKeys(store.directory).load()) == pinned
+    assert set(PinnedCommandKeys(commands_dir(store.directory)).load()) == pinned
 
 
 # --- OS hooks -----------------------------------------------------------------------------------------------------

@@ -22,7 +22,7 @@ Order for each claimed envelope:
 5. The final report is stored in the checkpoint before it is sent, so a retry sends the same body.
 
 A journal of handled ``command_id`` values (kept 60 min, twice the longest TTL) stops a command from running
-twice. Files live in the agent home: ``command_checkpoint.json`` and ``command_journal.json``. Neither holds
+twice. Files live in ``<agent_home>/commands`` (``storage.py``): ``command_checkpoint.json`` and ``command_journal.json``. Neither holds
 a secret. The agent does no booking or activity check of its own: the backend guards that (design D5).
 """
 

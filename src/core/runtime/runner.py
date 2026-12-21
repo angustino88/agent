@@ -46,7 +46,15 @@ from ..agent_api.client import (
     CAPABILITY_DEVICE_OBSERVATIONS,
     CAPABILITY_LICENSE_CHECKS,
 )
-from ..commands import CommandExecutor, PinnedCommandKeys, restart_windows, supports_commands, tls_is_verified
+from ..commands import (
+    CommandExecutor,
+    PinnedCommandKeys,
+    commands_dir,
+    prepare_commands_dir,
+    restart_windows,
+    supports_commands,
+    tls_is_verified,
+)
 from ..commands import boot_time as os_boot_time
 from ..commands.actions import OsActions, default_os_actions
 from ..commands.envelope import MAX_CLOCK_SKEW_SECONDS
@@ -121,7 +129,8 @@ class RunnerConfig:
     enable_state_reporting: bool = True
     enable_device_observations: bool = True
     enable_activity_reporting: bool = True
-    # Signed backend commands (restart, shutdown, ...). None: on where the agent can carry them out (Windows, D6).
+    # Signed backend commands (restart, shutdown, ...). None: on only for the Windows service (D6), which runs as
+    # SYSTEM from a locked folder; a copy started by a user does not run commands unless this is set.
     enable_commands: Optional[bool] = None
     # The agent's own log file, returned by the collect_logs command.
     log_file: Optional[str] = None
@@ -179,9 +188,13 @@ class AgentRunner:
         self._restarter = restarter
         self._actions = actions
         self._commands_enabled = (
-            supports_commands() if self._config.enable_commands is None else self._config.enable_commands
+            supports_commands() and self._config.is_service
+            if self._config.enable_commands is None
+            else self._config.enable_commands
         )
-        self._pinned_keys = PinnedCommandKeys(store.directory, logger=self._logger)
+        self._commands_dir = commands_dir(store.directory)
+        self._pinned_keys = PinnedCommandKeys(self._commands_dir, logger=self._logger)
+        self._commands_prepared = False
         self._command_executor: Optional[CommandExecutor] = None
         self._clock_skew: Optional[float] = None
 
@@ -357,9 +370,10 @@ class AgentRunner:
         self._policy_etag = ""
         self._watch_list = None
         self._license_etag = ""
+        self._prepare_commands()
         self._command_executor = CommandExecutor(
             self._client,
-            self._store.directory,
+            self._commands_dir,
             agent_uid=identity.agent_uid,
             backend_key=identity.backend_key,
             pinned_keys=self._pinned_keys.load,
@@ -499,6 +513,17 @@ class AgentRunner:
         if skew is None or abs(skew) > MAX_CLOCK_SKEW_SECONDS:
             return None
         return datetime.fromtimestamp(self._clock() - skew, tz=timezone.utc)
+
+    def _prepare_commands(self) -> None:
+        """Once per process: lock the folder of trusted command files (Windows) and move older files into it.
+
+        Fails closed: a folder that cannot be locked turns commands off for this run.
+        """
+        if self._commands_prepared or not self._commands_enabled:
+            return
+        self._commands_prepared = True
+        if not prepare_commands_dir(self._store.directory, logger=self._logger):
+            self._commands_enabled = False
 
     def _ensure_command_keys(self) -> None:
         """Pin the backend's command keys once, and only over verified TLS (design D2). Never replaces a pin."""

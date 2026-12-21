@@ -122,6 +122,7 @@ def enroll(
 def _pin_command_keys(store: IdentityStore, keys: tuple, *, verify: bool | str, logger: Optional[object]) -> None:
     """Pin the enrollment response's command keys, only over verified TLS (design D2). New enrollment replaces."""
     from ..commands.keys import PinnedCommandKeys, tls_is_verified
+    from ..commands.storage import commands_dir
 
     if not keys:
         return
@@ -129,7 +130,12 @@ def _pin_command_keys(store: IdentityStore, keys: tuple, *, verify: bool | str, 
         if logger is not None:
             logger.warning("[Commands] TLS verification is off: command keys from enrollment are not pinned.")
         return
-    PinnedCommandKeys(store.directory, logger=logger).pin(keys, source="enrollment", replace=True)
+    try:
+        PinnedCommandKeys(commands_dir(store.directory), logger=logger).pin(keys, source="enrollment", replace=True)
+    except OSError as error:
+        # The service locks this folder to SYSTEM and Administrators; a user cannot change which keys it trusts.
+        if logger is not None:
+            logger.warning("[Commands] Command keys not pinned (%s); enroll as an administrator to pin them.", error)
 
 
 def load_credentials(store: IdentityStore) -> tuple[Optional[AgentIdentity], Optional[AgentKey]]:
