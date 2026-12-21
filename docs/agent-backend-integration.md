@@ -122,7 +122,8 @@ check of its own, but runs nothing unless every check passes:
 2. It writes `command_checkpoint.json` with the boot time, then reports `acked` and **acts only after
    the backend accepts it**. `409` (cancelled or expired meanwhile) stops it; no answer is retried on the
    next claim until `expires_at`.
-3. The action (`src/core/commands/actions.py`, fixed code; the backend never sends a command line):
+3. The action (`src/core/commands/actions.py`): fixed code, except `run_command`, which runs the signed command
+   line it carries (owner decision D13):
 
    | Action | What the agent does | Reported |
    |---|---|---|
@@ -132,12 +133,14 @@ check of its own, but runs nothing unless every check passes:
    | `restart_agent` | exits with code 75 without telling the service manager, whose recovery action (`sc failure … restart/5000`) starts it again. Only under the Windows service host; otherwise `failed` (`not_running_as_service`) | the new process reports `succeeded` (`agent_restarted`) |
    | `collect_logs` | the last `lines` lines of its own `agent.log` (already redacted), ≤ 200 000 characters | `succeeded` with `result: {lines, is_truncated}` |
    | `list_processes` | psutil: PID, name, user, CPU %, memory MB, start time of up to 500 processes, busiest first; no command lines | `succeeded` with `result: {processes, is_truncated}` |
+   | `run_command` | runs `command_line` once **as the agent service account (SYSTEM)** on a background thread, so heartbeats go on: `cmd.exe /d /s /c "<line>"` or `powershell.exe -NoProfile -NonInteractive -EncodedCommand …`, no input, no window. After `timeout_seconds` (5–600) the process and everything it started are killed. Each stream is read up to 256 KiB, then shortened to fit 200 000 characters of JSON | `succeeded` (`exit_code_<n>`, any exit code) or `failed` (`command_timed_out`) with `result: {exit_code, stdout, stderr, duration_ms, is_truncated, is_timed_out}`; `failed` (`command_not_started`) if the shell cannot start. If the agent stops while it runs: `failed` (`interrupted`), never run again |
 
 4. The final report is stored in the checkpoint before it is sent, so a retry sends the same body with the
    same idempotency key.
 
-Not yet run on real Windows: the session calls (`logoff`, `lock`, the warning) and the service restart are
-covered by tests with fakes only.
+Not yet run on real Windows: the session calls (`logoff`, `lock`, the warning), the service restart and the
+`cmd` / PowerShell launch of `run_command` (quoting, OEM code page) are covered by tests with fakes only. The
+process runner itself (timeout, tree kill, bounded output) is tested with real processes on Linux.
 
 **Command keys** are pinned in `command_keys.json` in the agent home, from the installer, from the
 enrollment response, or by one `GET /agent/command-keys`. Network sources are used only with TLS

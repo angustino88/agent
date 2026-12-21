@@ -1,7 +1,7 @@
 """Operating-system hooks for commands (Windows only, design D6).
 
-Kept behind plain callables so the executor stays testable on any OS. None of them runs a shell or takes a
-command line from the backend. Session actions (log off, lock, message) go through the Windows Terminal Services
+Kept behind plain callables so the executor stays testable on any OS. Only ``run_command_line`` runs a command
+line from the backend: the signed ``run_command`` action (owner decision D13), as the agent service account. Session actions (log off, lock, message) go through the Windows Terminal Services
 API (``wtsapi32``), because the agent runs as a service in session 0 and cannot act in the user's session
 directly.
 """
@@ -315,3 +315,170 @@ def list_processes(max_count: int = MAX_PROCESSES, sample_seconds: float = 0.5) 
         )
     rows.sort(key=lambda row: (-row["cpu_percent"], -row["memory_mb"], row["pid"]))
     return {"processes": rows[:max_count], "is_truncated": len(rows) > max_count}
+
+
+# --------------------------------------------------------------------------- run_command (owner decision D13)
+
+MAX_STREAM_BYTES = 256 * 1024  # read at most this much of each stream; the rest is drained and dropped
+MAX_OUTPUT_JSON_CHARS = 200_000  # the backend stores at most 262 144 characters of result JSON
+KILL_WAIT_SECONDS = 5.0
+_CREATE_NO_WINDOW = 0x08000000
+
+
+def command_argv(shell: str, command_line: str) -> tuple[str | list[str], str]:
+    """The Windows process to start for ``command_line`` and the encoding of its output.
+
+    cmd: ``cmd.exe /d /s /c "<line>"``. With ``/s`` cmd strips exactly the outer quotes and runs the rest as
+    typed, so the line needs no escaping (a list would be quoted for C programs, which cmd does not follow).
+    PowerShell: ``-EncodedCommand`` (UTF-16LE, base64) carries the script with no quoting at all, and the script
+    first switches the console to UTF-8 so its output decodes reliably.
+    """
+    system = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+    if shell == "cmd":
+        return f'"{os.path.join(system, "cmd.exe")}" /d /s /c "{command_line}"', "oem"
+    if shell == "powershell":
+        import base64
+
+        script = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n$ProgressPreference = 'SilentlyContinue'\n"
+        encoded = base64.b64encode((script + command_line).encode("utf-16-le")).decode("ascii")
+        executable = os.path.join(system, "WindowsPowerShell", "v1.0", "powershell.exe")
+        return [
+            executable,
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-EncodedCommand",
+            encoded,
+        ], "utf-8"
+    raise ValueError(f"unknown shell {shell!r}")
+
+
+def run_process(
+    argv: str | list[str],
+    timeout_seconds: float,
+    *,
+    encoding: str = "utf-8",
+    max_stream_bytes: int = MAX_STREAM_BYTES,
+    max_json_chars: int = MAX_OUTPUT_JSON_CHARS,
+) -> dict[str, Any]:
+    """Run one process with no input, wait at most ``timeout_seconds``, and return its bounded output.
+
+    On timeout the process and everything it started are killed. Never raises for the command's own failure;
+    an exception means the process could not be started.
+    """
+    flags = _CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    started = time.monotonic()
+    process = subprocess.Popen(  # noqa: S603 - the command line is the signed, operator-approved command (D13)
+        argv,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        creationflags=flags,
+        shell=False,
+        start_new_session=sys.platform != "win32",  # POSIX: its own process group, so the tree can be killed
+    )
+    buffers = {"stdout": bytearray(), "stderr": bytearray()}
+    truncated = {"stdout": False, "stderr": False}
+
+    def drain(name: str, stream: Any) -> None:
+        buffer = buffers[name]
+        try:
+            for chunk in iter(lambda: stream.read(8192), b""):
+                room = max_stream_bytes - len(buffer)
+                if room > 0:
+                    buffer.extend(chunk[:room])
+                if len(chunk) > room:
+                    truncated[name] = True
+        except (OSError, ValueError):
+            pass
+
+    readers = [
+        threading.Thread(target=drain, args=("stdout", process.stdout), daemon=True),
+        threading.Thread(target=drain, args=("stderr", process.stderr), daemon=True),
+    ]
+    for reader in readers:
+        reader.start()
+    timed_out = False
+    try:
+        exit_code: Optional[int] = process.wait(timeout=timeout_seconds)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        _kill_tree(process.pid)
+        try:
+            process.wait(timeout=KILL_WAIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
+        exit_code = None
+    for reader in readers:
+        # A detached grandchild can keep a pipe open; do not wait for it forever.
+        reader.join(timeout=KILL_WAIT_SECONDS)
+    for stream in (process.stdout, process.stderr):
+        try:
+            if stream is not None:
+                stream.close()
+        except OSError:
+            pass
+    result: dict[str, Any] = {
+        "exit_code": exit_code,
+        "stdout": _decode(bytes(buffers["stdout"]), encoding),
+        "stderr": _decode(bytes(buffers["stderr"]), encoding),
+        "duration_ms": int((time.monotonic() - started) * 1000),
+        "is_truncated": truncated["stdout"] or truncated["stderr"],
+        "is_timed_out": timed_out,
+    }
+    return _fit_output(result, max_json_chars)
+
+
+def run_command_line(shell: str, command_line: str, timeout_seconds: int) -> dict[str, Any]:
+    argv, encoding = command_argv(shell, command_line)
+    return run_process(argv, timeout_seconds, encoding=encoding)
+
+
+def _decode(data: bytes, encoding: str) -> str:
+    try:
+        return data.decode(encoding, errors="replace")
+    except LookupError:  # "oem" exists only on Windows
+        return data.decode("utf-8", errors="replace")
+
+
+def _fit_output(result: dict[str, Any], max_json_chars: int) -> dict[str, Any]:
+    """Shorten the longer stream (keeping its start) until the JSON fits what the backend stores."""
+    import json
+
+    while len(json.dumps(result, separators=(",", ":"), ensure_ascii=False)) > max_json_chars:
+        name = "stdout" if len(result["stdout"]) >= len(result["stderr"]) else "stderr"
+        text = result[name]
+        if not text:
+            break
+        result[name] = text[: len(text) // 2]
+        result["is_truncated"] = True
+    return result
+
+
+def _kill_tree(pid: int) -> None:
+    """Kill a process and all its descendants (children first)."""
+    try:
+        import psutil  # type: ignore[import-not-found]
+
+        parent = psutil.Process(pid)
+        family = parent.children(recursive=True) + [parent]
+    except Exception:
+        family = []
+    if not family:
+        if sys.platform == "win32":
+            subprocess.run(  # noqa: S603, S607 - fixed command
+                ["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, timeout=10, check=False
+            )
+        else:
+            try:
+                os.killpg(pid, 9)  # the process group started with it (start_new_session)
+            except OSError:
+                pass
+        return
+    for process in reversed(family):
+        try:
+            process.kill()
+        except Exception:
+            pass

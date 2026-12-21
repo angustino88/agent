@@ -27,7 +27,7 @@ src/
     runtime/              Headless daemon runner, backoff/jitter, lockfile, runtime state, OS service backends, doctor, secret-redacting logging
     monitoring/           PnP devices, hardware IDs, the watch list and the snapshot reporter
     licensing/            License checks: configuration, safe probes, extraction, presets, results
-    commands/             Signed backend commands (restart): envelope verification, pinned keys, executor, OS hooks
+    commands/             Signed backend commands (typed actions, run_command): envelope verification, pinned keys, executor, OS hooks
     gateway/              Lab Mango endpoints of the service gateway
     otp/                  One-time password generation and delivery
   app/                    The desktop application (MVC on src/mvc)

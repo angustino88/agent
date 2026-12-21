@@ -1,7 +1,7 @@
 """The operating-system side of each typed action, bundled so the executor can be tested with fakes.
 
-Every callable is fixed code in the agent: the backend chooses an action by name and sends checked parameters,
-never a command line (lab-mango ``ACTION_RULES``, owner decision D11).
+The backend chooses an action by name and sends checked parameters (lab-mango ``ACTION_RULES``). Every action is
+fixed code in the agent except ``run_command``, which runs the signed command line it carries (owner decision D13).
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ class OsActions:
     process_started_at: Callable[[], datetime] = os_hooks.process_started_at
     collect_logs: Optional[Callable[[int], dict[str, Any]]] = None
     list_processes: Optional[Callable[[], dict[str, Any]]] = None
+    run_command: Optional[Callable[[str, str, int], dict[str, Any]]] = None  # (shell, command_line, timeout)
 
 
 def default_os_actions(
@@ -54,6 +55,7 @@ def default_os_actions(
         restart_agent=os_hooks.exit_for_service_restart if windows and is_service else None,
         collect_logs=collect_logs if log_file is not None else None,
         list_processes=os_hooks.list_processes,
+        run_command=os_hooks.run_command_line if windows else None,
     )
 
 

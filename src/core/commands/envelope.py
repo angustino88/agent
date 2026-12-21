@@ -38,6 +38,7 @@ ACTION_PARAMS: dict[str, frozenset[str]] = {
     "restart_agent": frozenset(),
     "collect_logs": frozenset({"lines"}),
     "list_processes": frozenset(),
+    "run_command": frozenset({"shell", "command_line", "timeout_seconds"}),
 }
 SUPPORTED_ACTIONS = frozenset(ACTION_PARAMS)
 MIN_LOG_LINES = 1
@@ -46,6 +47,10 @@ WIRE_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 MAX_CLOCK_SKEW_SECONDS = 60.0
 MIN_DELAY_SECONDS = 10
 MAX_DELAY_SECONDS = 600
+SHELLS = frozenset({"cmd", "powershell"})
+MAX_COMMAND_LINE = 8000
+MIN_COMMAND_TIMEOUT_SECONDS = 5
+MAX_COMMAND_TIMEOUT_SECONDS = 600
 
 
 class RejectReason:
@@ -131,6 +136,18 @@ class CommandEnvelope:
     @property
     def lines(self) -> int:
         return int(self.params.get("lines", 500))
+
+    @property
+    def shell(self) -> str:
+        return str(self.params.get("shell", "cmd"))
+
+    @property
+    def command_line(self) -> str:
+        return str(self.params.get("command_line", ""))
+
+    @property
+    def timeout_seconds(self) -> int:
+        return int(self.params.get("timeout_seconds", 60))
 
     @property
     def notify_message(self) -> str:
@@ -235,6 +252,15 @@ def verify_envelope(
         lines = envelope.params.get("lines", 500)
         if not _is_int(lines) or not MIN_LOG_LINES <= lines <= MAX_LOG_LINES:
             raise CommandRejected(RejectReason.INVALID_PARAMS, "lines out of range")
+    if "command_line" in allowed:
+        if envelope.params.get("shell", "cmd") not in SHELLS:
+            raise CommandRejected(RejectReason.INVALID_PARAMS, "unknown shell")
+        line = envelope.params.get("command_line")
+        if not isinstance(line, str) or not line.strip() or len(line) > MAX_COMMAND_LINE or "\x00" in line:
+            raise CommandRejected(RejectReason.INVALID_PARAMS, "command_line is missing or invalid")
+        timeout = envelope.params.get("timeout_seconds", 60)
+        if not _is_int(timeout) or not MIN_COMMAND_TIMEOUT_SECONDS <= timeout <= MAX_COMMAND_TIMEOUT_SECONDS:
+            raise CommandRejected(RejectReason.INVALID_PARAMS, "timeout_seconds out of range")
 
 
 def _is_int(value: Any) -> bool:

@@ -15,6 +15,10 @@ Order for each claimed envelope:
    - ``logoff``: warn the signed-in user now, log off after the delay (a timer, or ``resume`` after a restart).
    - ``restart_agent``: exit so the service manager starts the agent again; the new process reports.
    - ``lock``, ``collect_logs``, ``list_processes``: run at once and report the result.
+   - ``run_command``: run the signed command line once, on a background thread (the heartbeat goes on), as the
+     agent service account, with its timeout. ``succeeded`` with the exit code and output whatever the exit
+     code; ``failed`` (``command_timed_out``) with the output so far. If the agent stops meanwhile, the command
+     is reported ``interrupted`` and never run again.
 5. The final report is stored in the checkpoint before it is sent, so a retry sends the same body.
 
 A journal of handled ``command_id`` values (kept 60 min, twice the longest TTL) stops a command from running
@@ -118,6 +122,7 @@ class CommandExecutor:
         self._clock = clock
         self._logger = logger
         self._schedule = scheduler or _start_timer
+        self._running: set[str] = set()  # run_command ids whose process runs in this agent process
         # The logoff timer and the main loop both finish commands; one at a time.
         self._lock = threading.RLock()
 
@@ -295,7 +300,50 @@ class CommandExecutor:
                     checkpoint, {"status": "failed", "result_code": exited.code or "restart_agent_failed"}
                 )
             return CommandOutcome(envelope.command_id, Phase.RUNNING)
+        if action == "run_command":
+            if self._actions.run_command is None:
+                return self._finish(checkpoint, {"status": "failed", "result_code": "action_unavailable"})
+            command_id = envelope.command_id
+            with self._lock:
+                self._running.add(command_id)
+            self._log(
+                "warning",
+                "[Commands] Running a %s command line for %s (timeout %ds).",
+                envelope.shell,
+                command_id,
+                envelope.timeout_seconds,
+            )
+            self._schedule(0.0, lambda: self._perform_run(envelope))
+            return CommandOutcome(command_id, Phase.RUNNING)
         return self._finish(checkpoint, self._run_now(envelope))
+
+    def _perform_run(self, envelope: CommandEnvelope) -> None:
+        """Background thread for run_command: run it, store the final report, send it."""
+        command_id = envelope.command_id
+        try:
+            final = self._run_command_line(envelope)
+            with self._lock:
+                self._running.discard(command_id)
+                checkpoint = self.load_checkpoint()
+                if checkpoint is None or checkpoint.command_id != command_id or checkpoint.final_report is not None:
+                    return
+                self._save_checkpoint(replace(checkpoint, final_report=final))
+            self.resume()
+        except Exception as error:
+            self._log("error", "[Commands] Command line %s failed: %s", command_id, error)
+        finally:
+            with self._lock:
+                self._running.discard(command_id)
+
+    def _run_command_line(self, envelope: CommandEnvelope) -> dict:
+        assert self._actions.run_command is not None
+        try:
+            output = self._actions.run_command(envelope.shell, envelope.command_line, envelope.timeout_seconds)
+        except Exception as error:  # the shell could not be started
+            return {"status": "failed", "result_code": "command_not_started", "detail": type(error).__name__}
+        if output.get("is_timed_out"):
+            return {"status": "failed", "result_code": "command_timed_out", "result": output}
+        return {"status": "succeeded", "result_code": f"exit_code_{output.get('exit_code')}"[:64], "result": output}
 
     def _run_now(self, envelope: CommandEnvelope) -> dict:
         """lock, collect_logs, list_processes: the final report body."""
@@ -429,7 +477,10 @@ class CommandExecutor:
             if now >= initiated + RESTART_GRACE:
                 return {"status": "failed", "result_code": "restart_agent_did_not_happen"}
             return None
-        # An immediate action whose result was never stored: the agent stopped while running it.
+        if action == "run_command" and checkpoint.command_id in self._running:
+            return None  # still running on its thread
+        # An immediate action (or a command line) whose result was never stored: the agent stopped while running
+        # it. It is never started again.
         return {"status": "failed", "result_code": "interrupted"}
 
 
