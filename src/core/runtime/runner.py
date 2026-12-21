@@ -26,6 +26,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from ..agent_api import (
@@ -47,6 +48,7 @@ from ..agent_api.client import (
 )
 from ..commands import CommandExecutor, PinnedCommandKeys, restart_windows, supports_commands, tls_is_verified
 from ..commands import boot_time as os_boot_time
+from ..commands.actions import OsActions, default_os_actions
 from ..commands.envelope import MAX_CLOCK_SKEW_SECONDS
 from ..licensing import CheckResult, CheckStatus, SafetyPolicy, parse_checks, preset_executables, result_body, run_check
 from ..licensing.checks import KEY_PATTERN
@@ -119,8 +121,12 @@ class RunnerConfig:
     enable_state_reporting: bool = True
     enable_device_observations: bool = True
     enable_activity_reporting: bool = True
-    # Signed backend commands (restart). None: on where the agent can restart the computer (Windows, design D6).
+    # Signed backend commands (restart, shutdown, ...). None: on where the agent can carry them out (Windows, D6).
     enable_commands: Optional[bool] = None
+    # The agent's own log file, returned by the collect_logs command.
+    log_file: Optional[str] = None
+    # True under the Windows service host, whose recovery action restarts the agent (restart_agent command).
+    is_service: bool = False
     use_lock: bool = True
     mode: str = "daemon"
     agent_version: str = "0.0.0"
@@ -158,6 +164,7 @@ class AgentRunner:
         monotonic: Callable[[], float] = time.monotonic,
         boot_time: Callable[[], Optional[datetime]] = os_boot_time,
         restarter: Callable[[int, str], tuple[bool, str]] = restart_windows,
+        actions: Optional[OsActions] = None,
     ):
         self._store = store
         self._config = config or RunnerConfig()
@@ -170,6 +177,7 @@ class AgentRunner:
         self._monotonic = monotonic
         self._boot_time = boot_time
         self._restarter = restarter
+        self._actions = actions
         self._commands_enabled = (
             supports_commands() if self._config.enable_commands is None else self._config.enable_commands
         )
@@ -358,6 +366,12 @@ class AgentRunner:
             server_now=self._server_now,
             boot_time=self._boot_time,
             restarter=self._restarter,
+            actions=self._actions
+            or default_os_actions(
+                restarter=self._restarter,
+                log_file=Path(self._config.log_file) if self._config.log_file else None,
+                is_service=self._config.is_service,
+            ),
             clock=lambda: datetime.fromtimestamp(self._clock(), tz=timezone.utc),
             logger=self._logger,
         )

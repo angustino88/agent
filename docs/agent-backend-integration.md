@@ -104,10 +104,11 @@ not enrolled, an older backend, or a local account Lab Mango does not know (such
 person Lab Mango knows but who is not an operator does not get the screens even if listed locally.
 This only enables screens on the computer; the backend checks every action itself.
 
-### Remote commands (restart)
+### Remote commands (restart and other typed actions)
 
-An operator queues a restart in Lab Mango; the backend refuses it during an in-progress booking unless
-overridden with a reason. Design and state machine: lab-mango `docs/proposals/agent-remote-restart.md`.
+An operator queues a typed action in Lab Mango; the backend refuses a user-facing one (restart, shutdown,
+logoff, lock) during an in-progress booking unless overridden with a reason. Design and state machine:
+lab-mango `docs/proposals/agent-remote-restart.md` and `core/agents/features/commands/docs/spec.md`.
 The agent (`src/core/commands`, run by `AgentRunner` in the Windows service) does no booking or activity
 check of its own, but runs nothing unless every check passes:
 
@@ -115,14 +116,28 @@ check of its own, but runs nothing unless every check passes:
    `labmango-agent-command-v1`; golden vector `tests/commands/command_signature_vector.json`, a copy of the
    backend's). `agent_uid` and `backend_key` are its own; `expires_at` has not passed by backend-corrected
    time (offset from `/agent/info`; unknown or over 60 s → `clock_untrusted`); the `command_id` is not in the
-   journal; the action is `restart` with `delay_seconds` 10–600. A refusal is reported as
+   journal; the action is a known one and carries only its own parameters (`envelope.ACTION_PARAMS`;
+   `delay_seconds` 10–600, `lines` 1–5000). A refusal is reported as
    `rejected_by_agent` with that reason code.
-2. It writes `command_checkpoint.json` with the boot time, then reports `acked` and **restarts only after
+2. It writes `command_checkpoint.json` with the boot time, then reports `acked` and **acts only after
    the backend accepts it**. `409` (cancelled or expired meanwhile) stops it; no answer is retried on the
    next claim until `expires_at`.
-3. `reboot_pending`, then `shutdown.exe /r /t <delay> /c <message> /d p:4:1` (no shell).
-4. After the reboot, a newer boot time reports `succeeded`; the same boot time after delay + 5 min reports
-   `failed` (`restart_did_not_happen`).
+3. The action (`src/core/commands/actions.py`, fixed code; the backend never sends a command line):
+
+   | Action | What the agent does | Reported |
+   |---|---|---|
+   | `restart` / `shutdown` | `reboot_pending`, then `shutdown.exe /r` or `/s /t <delay> /c <message> /d p:4:1` (no shell) | after boot, a newer boot time → `succeeded`; same boot time after delay + 5 min → `failed` (`<action>_did_not_happen`). A computer that stays off cannot report: the backend confirms a shutdown by the missing heartbeats |
+   | `logoff` | warns the console user (`WTSSendMessageW`), logs the console session off after the delay (`WTSLogoffSession`); a timer, or `resume` after an agent restart; never twice | `succeeded` once nobody is signed in, or `nobody_signed_in` |
+   | `lock` | disconnects the console session (`WTSDisconnectSession`): lock screen, programs keep running | `succeeded` once the session is disconnected |
+   | `restart_agent` | exits with code 75 without telling the service manager, whose recovery action (`sc failure … restart/5000`) starts it again. Only under the Windows service host; otherwise `failed` (`not_running_as_service`) | the new process reports `succeeded` (`agent_restarted`) |
+   | `collect_logs` | the last `lines` lines of its own `agent.log` (already redacted), ≤ 200 000 characters | `succeeded` with `result: {lines, is_truncated}` |
+   | `list_processes` | psutil: PID, name, user, CPU %, memory MB, start time of up to 500 processes, busiest first; no command lines | `succeeded` with `result: {processes, is_truncated}` |
+
+4. The final report is stored in the checkpoint before it is sent, so a retry sends the same body with the
+   same idempotency key.
+
+Not yet run on real Windows: the session calls (`logoff`, `lock`, the warning) and the service restart are
+covered by tests with fakes only.
 
 **Command keys** are pinned in `command_keys.json` in the agent home, from the installer, from the
 enrollment response, or by one `GET /agent/command-keys`. Network sources are used only with TLS

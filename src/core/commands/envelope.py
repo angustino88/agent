@@ -28,7 +28,20 @@ from ..agent_api.signing import b64url_decode
 
 COMMAND_SIGNATURE_CONTEXT = b"labmango-agent-command-v1"
 ENVELOPE_VERSION = 1
-SUPPORTED_ACTIONS = frozenset({"restart"})
+# Each typed action and the parameters it may carry; anything else is refused (lab-mango ACTION_RULES).
+_WARNED = frozenset({"delay_seconds", "notify_message"})
+ACTION_PARAMS: dict[str, frozenset[str]] = {
+    "restart": _WARNED,
+    "shutdown": _WARNED,
+    "logoff": _WARNED,
+    "lock": frozenset(),
+    "restart_agent": frozenset(),
+    "collect_logs": frozenset({"lines"}),
+    "list_processes": frozenset(),
+}
+SUPPORTED_ACTIONS = frozenset(ACTION_PARAMS)
+MIN_LOG_LINES = 1
+MAX_LOG_LINES = 5000
 WIRE_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 MAX_CLOCK_SKEW_SECONDS = 60.0
 MIN_DELAY_SECONDS = 10
@@ -114,6 +127,10 @@ class CommandEnvelope:
     @property
     def delay_seconds(self) -> int:
         return int(self.params.get("delay_seconds", 30))
+
+    @property
+    def lines(self) -> int:
+        return int(self.params.get("lines", 500))
 
     @property
     def notify_message(self) -> str:
@@ -204,8 +221,21 @@ def verify_envelope(
         raise CommandRejected(RejectReason.EXPIRED, "command has expired")
     if envelope.action not in SUPPORTED_ACTIONS:
         raise CommandRejected(RejectReason.UNSUPPORTED_ACTION, f"action {envelope.action[:32]} is not supported")
-    delay = envelope.params.get("delay_seconds", 30)
-    if not isinstance(delay, int) or isinstance(delay, bool) or not MIN_DELAY_SECONDS <= delay <= MAX_DELAY_SECONDS:
-        raise CommandRejected(RejectReason.INVALID_PARAMS, "delay_seconds out of range")
+    allowed = ACTION_PARAMS[envelope.action]
+    unexpected = sorted(set(envelope.params) - allowed)
+    if unexpected:
+        raise CommandRejected(RejectReason.INVALID_PARAMS, f"{envelope.action} does not take {unexpected[0][:32]}")
+    if "delay_seconds" in allowed:
+        delay = envelope.params.get("delay_seconds", 30)
+        if not _is_int(delay) or not MIN_DELAY_SECONDS <= delay <= MAX_DELAY_SECONDS:
+            raise CommandRejected(RejectReason.INVALID_PARAMS, "delay_seconds out of range")
     if not isinstance(envelope.params.get("notify_message", ""), str):
         raise CommandRejected(RejectReason.INVALID_PARAMS, "notify_message is not text")
+    if "lines" in allowed:
+        lines = envelope.params.get("lines", 500)
+        if not _is_int(lines) or not MIN_LOG_LINES <= lines <= MAX_LOG_LINES:
+            raise CommandRejected(RejectReason.INVALID_PARAMS, "lines out of range")
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)

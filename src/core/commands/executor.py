@@ -7,9 +7,15 @@ Order for each claimed envelope:
 3. Report ``acked`` and **act only after the backend accepts it**. ``409`` means the command was cancelled or
    expired meanwhile: stop. No answer: keep the checkpoint and try again on the next claim, until the
    envelope's ``expires_at``.
-4. Report ``reboot_pending`` (best effort) and schedule the restart.
-5. After the restart (:meth:`CommandExecutor.resume`, every cycle and at start): a newer boot time reports
-   ``succeeded``; the same boot time after delay + 5 min reports ``failed`` (``restart_did_not_happen``).
+4. Carry the action out (:class:`OsActions`):
+   - ``restart`` / ``shutdown``: report ``reboot_pending`` (best effort) and schedule it with the Windows warning.
+     After it (:meth:`CommandExecutor.resume`, every cycle and at start) a newer boot time reports
+     ``succeeded``; the same boot time after delay + 5 min reports ``failed`` (``<action>_did_not_happen``).
+     A computer that stays off cannot report: the backend confirms a shutdown by the missing heartbeats.
+   - ``logoff``: warn the signed-in user now, log off after the delay (a timer, or ``resume`` after a restart).
+   - ``restart_agent``: exit so the service manager starts the agent again; the new process reports.
+   - ``lock``, ``collect_logs``, ``list_processes``: run at once and report the result.
+5. The final report is stored in the checkpoint before it is sent, so a retry sends the same body.
 
 A journal of handled ``command_id`` values (kept 60 min, twice the longest TTL) stops a command from running
 twice. Files live in the agent home: ``command_checkpoint.json`` and ``command_journal.json``. Neither holds
@@ -20,6 +26,7 @@ from __future__ import annotations
 
 import json
 import uuid
+import threading
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -27,12 +34,16 @@ from typing import Any, Callable, Optional
 
 from ..agent_api import errors
 from ..agent_api.identity import atomic_write
+from .actions import OsActions
 from .envelope import CommandEnvelope, CommandRejected, RejectReason, parse_wire_time, verify_envelope, wire_time
+from .os_hooks import ActionResult, notify_text
 
 CHECKPOINT_FILE = "command_checkpoint.json"
 JOURNAL_FILE = "command_journal.json"
 JOURNAL_RETENTION = timedelta(minutes=60)
 RESTART_GRACE = timedelta(minutes=5)
+POWER_ACTIONS = frozenset({"restart", "shutdown"})
+IMMEDIATE_ACTIONS = frozenset({"lock", "collect_logs", "list_processes"})
 # psutil derives the boot time from the uptime, which can move by a second between calls.
 BOOT_TOLERANCE = timedelta(seconds=5)
 _REPORT_NAMESPACE = uuid.UUID("0d7a3a7e-5a43-4c55-9a43-6c1f0f7b5c11")
@@ -40,7 +51,8 @@ _REPORT_NAMESPACE = uuid.UUID("0d7a3a7e-5a43-4c55-9a43-6c1f0f7b5c11")
 
 class Phase:
     ACKING = "acking"  # checkpoint written, ``acked`` not accepted yet
-    RESTARTING = "restarting"  # ``acked`` accepted, restart scheduled
+    RESTARTING = "restarting"  # ``acked`` accepted, restart or shutdown scheduled
+    RUNNING = "running"  # ``acked`` accepted, another action under way
     DONE = "done"
 
 
@@ -54,6 +66,7 @@ class Checkpoint:
     pre_boot: Optional[str] = None
     initiated_at: Optional[str] = None
     final_report: Optional[dict] = None  # decided once, so a retried report sends the same body
+    reference: Optional[str] = None  # restart_agent: start time of the process that acknowledged it
 
     @classmethod
     def from_dict(cls, raw: Any) -> Optional["Checkpoint"]:
@@ -84,9 +97,11 @@ class CommandExecutor:
         pinned_keys: Callable[[], dict[str, str]],
         server_now: Callable[[], Optional[datetime]],
         boot_time: Callable[[], Optional[datetime]],
-        restarter: Callable[[int, str], tuple[bool, str]],
+        restarter: Optional[Callable[[int, str], tuple[bool, str]]] = None,
+        actions: Optional[OsActions] = None,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         logger: Any = None,
+        scheduler: Optional[Callable[[float, Callable[[], None]], None]] = None,
     ):
         self._client = client
         self._dir = Path(directory)
@@ -95,9 +110,16 @@ class CommandExecutor:
         self._pinned_keys = pinned_keys
         self._server_now = server_now
         self._boot_time = boot_time
-        self._restarter = restarter
+        if actions is None:
+            actions = OsActions(restart=restarter)
+        elif restarter is not None:
+            actions = replace(actions, restart=restarter)
+        self._actions = actions
         self._clock = clock
         self._logger = logger
+        self._schedule = scheduler or _start_timer
+        # The logoff timer and the main loop both finish commands; one at a time.
+        self._lock = threading.RLock()
 
     # ------------------------------------------------------------------ persistence
 
@@ -213,26 +235,112 @@ class CommandExecutor:
             self._log("warning", "[Commands] Ack for %s not accepted yet (%s); will retry.", envelope.command_id, error)
             return CommandOutcome(envelope.command_id, Phase.ACKING, "ack_pending")
 
-        checkpoint = replace(checkpoint, phase=Phase.RESTARTING, initiated_at=self._clock().isoformat())
+        power = envelope.action in POWER_ACTIONS
+        checkpoint = replace(
+            checkpoint,
+            phase=Phase.RESTARTING if power else Phase.RUNNING,
+            initiated_at=self._clock().isoformat(),
+        )
         self._save_checkpoint(checkpoint)
-        self._record(envelope.command_id, Phase.RESTARTING, "acked")
+        self._record(envelope.command_id, checkpoint.phase, "acked")
+        if power:
+            return self._start_power(envelope, checkpoint)
+        return self._start_other(envelope, checkpoint)
+
+    def _start_power(self, envelope: CommandEnvelope, checkpoint: Checkpoint) -> CommandOutcome:
+        action = envelope.action
+        run = self._actions.restart if action == "restart" else self._actions.shutdown
         if checkpoint.pre_boot:
             self._send_quietly(envelope.command_id, "reboot_pending", boot_time=checkpoint.pre_boot)
-
-        started, detail = self._restarter(envelope.delay_seconds, envelope.notify_message)
+        if run is None:
+            return self._finish(checkpoint, {"status": "failed", "result_code": "action_unavailable"})
+        started, detail = run(envelope.delay_seconds, envelope.notify_message)
         if not started:
-            self._log("error", "[Commands] Restart for %s did not start: %s", envelope.command_id, detail)
-            final = {"status": "failed", "result_code": "restart_not_started", "detail": detail[:1024]}
-            self._save_checkpoint(replace(checkpoint, final_report=final))
-            self.resume()
-            return CommandOutcome(envelope.command_id, "failed", "restart_not_started", detail)
+            self._log("error", "[Commands] %s for %s did not start: %s", action, envelope.command_id, detail)
+            return self._finish(
+                checkpoint, {"status": "failed", "result_code": f"{action}_not_started", "detail": detail[:1024]}
+            )
         self._log(
             "warning",
-            "[Commands] Restart %s scheduled in %ds by the backend.",
+            "[Commands] %s %s scheduled in %ds by the backend.",
+            action.capitalize(),
             envelope.command_id,
             envelope.delay_seconds,
         )
         return CommandOutcome(envelope.command_id, Phase.RESTARTING)
+
+    def _start_other(self, envelope: CommandEnvelope, checkpoint: Checkpoint) -> CommandOutcome:
+        action = envelope.action
+        if action == "logoff":
+            if self._actions.logoff is None:
+                return self._finish(checkpoint, {"status": "failed", "result_code": "action_unavailable"})
+            if self._actions.warn_user is not None:
+                text = notify_text(envelope.notify_message, envelope.delay_seconds, "logoff")
+                warned = self._actions.warn_user(text, envelope.delay_seconds)
+                if not warned.ok:
+                    self._log("warning", "[Commands] Logoff warning not shown: %s", warned.detail or warned.code)
+            command_id = envelope.command_id
+            self._schedule(float(envelope.delay_seconds), lambda: self._perform_due(command_id))
+            self._log("warning", "[Commands] Logoff %s in %ds by the backend.", command_id, envelope.delay_seconds)
+            return CommandOutcome(command_id, Phase.RUNNING)
+        if action == "restart_agent":
+            if self._actions.restart_agent is None:
+                return self._finish(checkpoint, {"status": "failed", "result_code": "not_running_as_service"})
+            checkpoint = replace(checkpoint, reference=self._actions.process_started_at().isoformat())
+            self._save_checkpoint(checkpoint)
+            self._log("warning", "[Commands] Restarting the agent for %s.", envelope.command_id)
+            exited = self._actions.restart_agent()
+            if not exited.ok:
+                return self._finish(
+                    checkpoint, {"status": "failed", "result_code": exited.code or "restart_agent_failed"}
+                )
+            return CommandOutcome(envelope.command_id, Phase.RUNNING)
+        return self._finish(checkpoint, self._run_now(envelope))
+
+    def _run_now(self, envelope: CommandEnvelope) -> dict:
+        """lock, collect_logs, list_processes: the final report body."""
+        try:
+            if envelope.action == "lock":
+                if self._actions.lock is None:
+                    return {"status": "failed", "result_code": "action_unavailable"}
+                return _from_result(self._actions.lock())
+            if envelope.action == "collect_logs":
+                if self._actions.collect_logs is None:
+                    return {"status": "failed", "result_code": "log_unavailable"}
+                return {"status": "succeeded", "result": self._actions.collect_logs(envelope.lines)}
+            if self._actions.list_processes is None:
+                return {"status": "failed", "result_code": "action_unavailable"}
+            return {"status": "succeeded", "result": self._actions.list_processes()}
+        except Exception as error:  # an OS failure is the command's result, not the agent's crash
+            self._log("warning", "[Commands] %s failed: %s", envelope.action, error)
+            return {"status": "failed", "result_code": f"{envelope.action}_failed", "detail": type(error).__name__}
+
+    def _finish(self, checkpoint: Checkpoint, final: dict) -> CommandOutcome:
+        """Store the final report, then send it (``resume`` retries it next cycle if sending fails)."""
+        with self._lock:
+            self._save_checkpoint(replace(checkpoint, final_report=final))
+        outcome = self.resume()
+        return outcome or CommandOutcome(checkpoint.command_id, str(final.get("status")), "report_pending")
+
+    def _perform_due(self, command_id: str) -> None:
+        """Timer callback for a delayed logoff. Runs at most once per command."""
+        try:
+            with self._lock:
+                checkpoint = self.load_checkpoint()
+                if checkpoint is None or checkpoint.command_id != command_id or checkpoint.final_report is not None:
+                    return
+                self._save_checkpoint(replace(checkpoint, final_report=self._logoff()))
+            self.resume()
+        except Exception as error:
+            self._log("error", "[Commands] Delayed action %s failed: %s", command_id, error)
+
+    def _logoff(self) -> dict:
+        if self._actions.logoff is None:
+            return {"status": "failed", "result_code": "action_unavailable"}
+        try:
+            return _from_result(self._actions.logoff())
+        except Exception as error:
+            return {"status": "failed", "result_code": "logoff_failed", "detail": type(error).__name__}
 
     def _reject(self, command_id: str, rejection: CommandRejected) -> CommandOutcome:
         self._log("warning", "[Commands] Refused command %s: %s", command_id or "?", rejection.reason)
@@ -265,17 +373,19 @@ class CommandExecutor:
                 self._record(checkpoint.command_id, Phase.DONE, "expired_before_ack")
                 return CommandOutcome(checkpoint.command_id, "expired_before_ack")
             return None
-        if checkpoint.phase != Phase.RESTARTING:
+        if checkpoint.phase not in (Phase.RESTARTING, Phase.RUNNING):
             self._clear_checkpoint()
             return None
 
-        final = checkpoint.final_report
-        if final is None:
-            final = self._decide(checkpoint, now)
+        with self._lock:
+            checkpoint = self.load_checkpoint() or checkpoint
+            final = checkpoint.final_report
             if final is None:
-                return None  # still waiting for the restart
-            checkpoint = replace(checkpoint, final_report=final)
-            self._save_checkpoint(checkpoint)
+                final = self._decide(checkpoint, now)
+                if final is None:
+                    return None  # still waiting for the action
+                checkpoint = replace(checkpoint, final_report=final)
+                self._save_checkpoint(checkpoint)
 
         body = dict(final)
         status = body.pop("status")
@@ -294,16 +404,48 @@ class CommandExecutor:
         return CommandOutcome(checkpoint.command_id, status, str(final.get("result_code") or ""))
 
     def _decide(self, checkpoint: Checkpoint, now: datetime) -> Optional[dict]:
-        """``succeeded`` once the computer booted after the restart was scheduled; ``failed`` after the window."""
-        current = self._boot_time()
+        """The final report once the action's outcome is known; None while it is still under way."""
+        action = checkpoint.action or "restart"
         initiated = _parse(checkpoint.initiated_at) or now
-        # Without a boot time from before the restart, the scheduling time is the reference.
-        reference = _parse_wire(checkpoint.pre_boot) or initiated
-        if current is not None and current > reference + BOOT_TOLERANCE:
-            return {"status": "succeeded", "boot_time": wire_time(current)}
-        if now >= initiated + timedelta(seconds=checkpoint.delay_seconds) + RESTART_GRACE:
-            return {"status": "failed", "result_code": "restart_did_not_happen"}
-        return None
+        delay = timedelta(seconds=checkpoint.delay_seconds or 0)
+        if action in POWER_ACTIONS:
+            # ``succeeded`` once the computer booted after the action was scheduled; ``failed`` after the window.
+            current = self._boot_time()
+            # Without a boot time from before the action, the scheduling time is the reference.
+            reference = _parse_wire(checkpoint.pre_boot) or initiated
+            if current is not None and current > reference + BOOT_TOLERANCE:
+                return {"status": "succeeded", "boot_time": wire_time(current)}
+            if now >= initiated + delay + RESTART_GRACE:
+                return {"status": "failed", "result_code": f"{action}_did_not_happen"}
+            return None
+        if action == "logoff":
+            # The timer died with a previous agent process: log off now if it is due.
+            return self._logoff() if now >= initiated + delay else None
+        if action == "restart_agent":
+            started = self._actions.process_started_at()
+            reference = _parse(checkpoint.reference)
+            if reference is not None and started > reference + timedelta(seconds=1):
+                return {"status": "succeeded", "result_code": "agent_restarted"}
+            if now >= initiated + RESTART_GRACE:
+                return {"status": "failed", "result_code": "restart_agent_did_not_happen"}
+            return None
+        # An immediate action whose result was never stored: the agent stopped while running it.
+        return {"status": "failed", "result_code": "interrupted"}
+
+
+def _from_result(result: ActionResult) -> dict:
+    report: dict = {"status": "succeeded" if result.ok else "failed"}
+    if result.code:
+        report["result_code"] = result.code
+    if result.detail:
+        report["detail"] = result.detail[:1024]
+    return report
+
+
+def _start_timer(delay_seconds: float, callback: Callable[[], None]) -> None:
+    timer = threading.Timer(delay_seconds, callback)
+    timer.daemon = True
+    timer.start()
 
 
 def _parse(value: Any) -> Optional[datetime]:

@@ -51,11 +51,16 @@ def run_windows_service(*, agent_home: Optional[Path] = None, agent_version: str
                 servicemanager.PYS_SERVICE_STARTED,
                 (self._svc_name_, ""),
             )
-            logger, _ = configure_agent_logging(home / "logs", console=False)
+            logger, log_file = configure_agent_logging(home / "logs", console=False)
             store = IdentityStore(home)
             self._runner = AgentRunner(
                 store,
-                config=RunnerConfig(mode="daemon", agent_version=agent_version),
+                config=RunnerConfig(
+                    mode="daemon",
+                    agent_version=agent_version,
+                    log_file=str(log_file) if log_file else None,
+                    is_service=True,
+                ),
                 logger=logger,
             )
             try:

@@ -165,13 +165,14 @@ def _save_tls(store: IdentityStore, args: argparse.Namespace) -> None:
 
 def cmd_run(args: argparse.Namespace) -> int:
     store = _store(args)
-    logger, _ = configure_agent_logging(
+    logger, log_file = configure_agent_logging(
         store.directory / "logs",
         level=args.log_level,
         json_logs=args.json_logs,
         console=True,
     )
     config = RunnerConfig(
+        log_file=str(log_file) if log_file else None,
         heartbeat_interval_s=max(5.0, float(args.heartbeat_interval)),
         policy_interval_s=max(10.0, float(args.policy_interval)),
         state_interval_s=max(30.0, float(args.state_interval)),
