@@ -1,0 +1,328 @@
+"""Carries out signed backend commands (design: lab-mango docs/proposals/agent-remote-restart.md).
+
+Order for each claimed envelope:
+
+1. Verify (:func:`verify_envelope`). A refusal is reported as ``rejected_by_agent`` with a reason code.
+2. Record the boot time and write a checkpoint (atomic) *before* acknowledging.
+3. Report ``acked`` and **act only after the backend accepts it**. ``409`` means the command was cancelled or
+   expired meanwhile: stop. No answer: keep the checkpoint and try again on the next claim, until the
+   envelope's ``expires_at``.
+4. Report ``reboot_pending`` (best effort) and schedule the restart.
+5. After the restart (:meth:`CommandExecutor.resume`, every cycle and at start): a newer boot time reports
+   ``succeeded``; the same boot time after delay + 5 min reports ``failed`` (``restart_did_not_happen``).
+
+A journal of handled ``command_id`` values (kept 60 min, twice the longest TTL) stops a command from running
+twice. Files live in the agent home: ``command_checkpoint.json`` and ``command_journal.json``. Neither holds
+a secret. The agent does no booking or activity check of its own: the backend guards that (design D5).
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from ..agent_api import errors
+from ..agent_api.identity import atomic_write
+from .envelope import CommandEnvelope, CommandRejected, RejectReason, parse_wire_time, verify_envelope, wire_time
+
+CHECKPOINT_FILE = "command_checkpoint.json"
+JOURNAL_FILE = "command_journal.json"
+JOURNAL_RETENTION = timedelta(minutes=60)
+RESTART_GRACE = timedelta(minutes=5)
+# psutil derives the boot time from the uptime, which can move by a second between calls.
+BOOT_TOLERANCE = timedelta(seconds=5)
+_REPORT_NAMESPACE = uuid.UUID("0d7a3a7e-5a43-4c55-9a43-6c1f0f7b5c11")
+
+
+class Phase:
+    ACKING = "acking"  # checkpoint written, ``acked`` not accepted yet
+    RESTARTING = "restarting"  # ``acked`` accepted, restart scheduled
+    DONE = "done"
+
+
+@dataclass
+class Checkpoint:
+    command_id: str
+    action: str
+    phase: str
+    expires_at: str
+    delay_seconds: int
+    pre_boot: Optional[str] = None
+    initiated_at: Optional[str] = None
+    final_report: Optional[dict] = None  # decided once, so a retried report sends the same body
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> Optional["Checkpoint"]:
+        if not isinstance(raw, dict):
+            return None
+        try:
+            return cls(**{name: raw.get(name) for name in cls.__dataclass_fields__})
+        except TypeError:
+            return None
+
+
+@dataclass
+class CommandOutcome:
+    command_id: str
+    status: str
+    result_code: str = ""
+    detail: str = ""
+
+
+class CommandExecutor:
+    def __init__(
+        self,
+        client: Any,
+        directory: str | Path,
+        *,
+        agent_uid: str,
+        backend_key: str,
+        pinned_keys: Callable[[], dict[str, str]],
+        server_now: Callable[[], Optional[datetime]],
+        boot_time: Callable[[], Optional[datetime]],
+        restarter: Callable[[int, str], tuple[bool, str]],
+        clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        logger: Any = None,
+    ):
+        self._client = client
+        self._dir = Path(directory)
+        self._agent_uid = agent_uid
+        self._backend_key = backend_key
+        self._pinned_keys = pinned_keys
+        self._server_now = server_now
+        self._boot_time = boot_time
+        self._restarter = restarter
+        self._clock = clock
+        self._logger = logger
+
+    # ------------------------------------------------------------------ persistence
+
+    @property
+    def checkpoint_path(self) -> Path:
+        return self._dir / CHECKPOINT_FILE
+
+    @property
+    def journal_path(self) -> Path:
+        return self._dir / JOURNAL_FILE
+
+    def load_checkpoint(self) -> Optional[Checkpoint]:
+        try:
+            return Checkpoint.from_dict(json.loads(self.checkpoint_path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            return None
+
+    def _save_checkpoint(self, checkpoint: Checkpoint) -> None:
+        self._dir.mkdir(parents=True, exist_ok=True)
+        atomic_write(self.checkpoint_path, json.dumps(asdict(checkpoint), indent=2, sort_keys=True))
+
+    def _clear_checkpoint(self) -> None:
+        try:
+            self.checkpoint_path.unlink()
+        except FileNotFoundError:
+            pass
+
+    def _journal(self) -> dict[str, dict]:
+        try:
+            raw = json.loads(self.journal_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return {k: v for k, v in raw.items() if isinstance(v, dict)} if isinstance(raw, dict) else {}
+
+    def _record(self, command_id: str, phase: str, status: str = "", result_code: str = "") -> None:
+        now = self._clock()
+        entries = {
+            key: value
+            for key, value in self._journal().items()
+            if _parse(value.get("at")) is None or now - _parse(value.get("at")) < JOURNAL_RETENTION  # type: ignore[operator]
+        }
+        entries[command_id] = {"phase": phase, "status": status, "result_code": result_code, "at": now.isoformat()}
+        self._dir.mkdir(parents=True, exist_ok=True)
+        atomic_write(self.journal_path, json.dumps(entries, indent=2, sort_keys=True))
+
+    # ------------------------------------------------------------------ reporting
+
+    def _report(self, command_id: str, status: str, **fields: Any) -> Any:
+        body = {"status": status, **{k: v for k, v in fields.items() if v not in (None, "")}}
+        key = uuid.uuid5(_REPORT_NAMESPACE, f"{command_id}:{json.dumps(body, sort_keys=True)}")
+        return self._client.report_command(command_id, body, idempotency_key=key)
+
+    def _log(self, level: str, message: str, *args: Any) -> None:
+        if self._logger is not None:
+            getattr(self._logger, level)(message, *args)
+
+    # ------------------------------------------------------------------ claim and run
+
+    def handle(self, raw: Any) -> CommandOutcome:
+        """Verify and carry out one claimed envelope. Never raises for backend or OS errors."""
+        command_id = str(raw.get("command_id", "")) if isinstance(raw, dict) else ""
+        try:
+            envelope = CommandEnvelope.parse(raw)
+        except CommandRejected as rejection:
+            return self._reject(command_id, rejection)
+
+        entry = self._journal().get(envelope.command_id)
+        checkpoint = self.load_checkpoint()
+        resuming_ack = (
+            checkpoint is not None and checkpoint.command_id == envelope.command_id and checkpoint.phase == Phase.ACKING
+        )
+        if entry is not None and not resuming_ack:
+            # Already handled: never run twice. Re-send a lost refusal so the backend can close the command.
+            if entry.get("phase") == Phase.DONE and entry.get("status") == "rejected_by_agent":
+                self._send_quietly(envelope.command_id, "rejected_by_agent", result_code=entry.get("result_code"))
+            return CommandOutcome(envelope.command_id, str(entry.get("status") or entry.get("phase")), "already_seen")
+
+        try:
+            verify_envelope(
+                envelope,
+                pinned_keys=self._pinned_keys(),
+                agent_uid=self._agent_uid,
+                backend_key=self._backend_key,
+                server_now=self._server_now(),
+            )
+        except CommandRejected as rejection:
+            if resuming_ack:
+                self._clear_checkpoint()
+            return self._reject(envelope.command_id, rejection)
+
+        if not resuming_ack:
+            pre_boot = self._boot_time()
+            checkpoint = Checkpoint(
+                command_id=envelope.command_id,
+                action=envelope.action,
+                phase=Phase.ACKING,
+                expires_at=envelope.expires_at,
+                delay_seconds=envelope.delay_seconds,
+                pre_boot=wire_time(pre_boot) if pre_boot else None,
+            )
+            self._save_checkpoint(checkpoint)
+            self._record(envelope.command_id, Phase.ACKING)
+        assert checkpoint is not None
+
+        try:
+            self._report(envelope.command_id, "acked")
+        except errors.Conflict as error:
+            self._log("info", "[Commands] %s was cancelled or expired before the ack: %s", envelope.command_id, error)
+            self._clear_checkpoint()
+            self._record(envelope.command_id, Phase.DONE, "not_acked", error.code or "conflict")
+            return CommandOutcome(envelope.command_id, "not_acked", error.code or "conflict")
+        except errors.AgentApiError as error:
+            self._log("warning", "[Commands] Ack for %s not accepted yet (%s); will retry.", envelope.command_id, error)
+            return CommandOutcome(envelope.command_id, Phase.ACKING, "ack_pending")
+
+        checkpoint = replace(checkpoint, phase=Phase.RESTARTING, initiated_at=self._clock().isoformat())
+        self._save_checkpoint(checkpoint)
+        self._record(envelope.command_id, Phase.RESTARTING, "acked")
+        if checkpoint.pre_boot:
+            self._send_quietly(envelope.command_id, "reboot_pending", boot_time=checkpoint.pre_boot)
+
+        started, detail = self._restarter(envelope.delay_seconds, envelope.notify_message)
+        if not started:
+            self._log("error", "[Commands] Restart for %s did not start: %s", envelope.command_id, detail)
+            final = {"status": "failed", "result_code": "restart_not_started", "detail": detail[:1024]}
+            self._save_checkpoint(replace(checkpoint, final_report=final))
+            self.resume()
+            return CommandOutcome(envelope.command_id, "failed", "restart_not_started", detail)
+        self._log(
+            "warning",
+            "[Commands] Restart %s scheduled in %ds by the backend.",
+            envelope.command_id,
+            envelope.delay_seconds,
+        )
+        return CommandOutcome(envelope.command_id, Phase.RESTARTING)
+
+    def _reject(self, command_id: str, rejection: CommandRejected) -> CommandOutcome:
+        self._log("warning", "[Commands] Refused command %s: %s", command_id or "?", rejection.reason)
+        if not command_id:
+            return CommandOutcome("", "rejected_by_agent", rejection.reason, rejection.detail)
+        self._record(command_id, Phase.DONE, "rejected_by_agent", rejection.reason)
+        self._send_quietly(command_id, "rejected_by_agent", result_code=rejection.reason, detail=rejection.detail)
+        return CommandOutcome(command_id, "rejected_by_agent", rejection.reason, rejection.detail)
+
+    def _send_quietly(self, command_id: str, status: str, **fields: Any) -> bool:
+        try:
+            self._report(command_id, status, **fields)
+            return True
+        except errors.AgentApiError as error:
+            self._log("warning", "[Commands] Report %s for %s failed: %s", status, command_id, error)
+            return False
+
+    # ------------------------------------------------------------------ after the restart
+
+    def resume(self) -> Optional[CommandOutcome]:
+        """Finish a command from its checkpoint: report the restart's result, or drop a stale ack attempt."""
+        checkpoint = self.load_checkpoint()
+        if checkpoint is None:
+            return None
+        now = self._clock()
+        if checkpoint.phase == Phase.ACKING:
+            expires = _parse_wire(checkpoint.expires_at)
+            if expires is None or expires <= now:
+                self._clear_checkpoint()
+                self._record(checkpoint.command_id, Phase.DONE, "expired_before_ack")
+                return CommandOutcome(checkpoint.command_id, "expired_before_ack")
+            return None
+        if checkpoint.phase != Phase.RESTARTING:
+            self._clear_checkpoint()
+            return None
+
+        final = checkpoint.final_report
+        if final is None:
+            final = self._decide(checkpoint, now)
+            if final is None:
+                return None  # still waiting for the restart
+            checkpoint = replace(checkpoint, final_report=final)
+            self._save_checkpoint(checkpoint)
+
+        body = dict(final)
+        status = body.pop("status")
+        try:
+            self._report(checkpoint.command_id, status, **body)
+        except errors.AgentApiError as error:
+            if isinstance(error, errors.Conflict) or error.status == 404:
+                # The backend already closed it (for example timed_out); nothing more to say.
+                self._log("warning", "[Commands] Backend refused %s for %s: %s", status, checkpoint.command_id, error)
+            else:
+                self._log("warning", "[Commands] Report %s for %s failed; will retry.", status, checkpoint.command_id)
+                return CommandOutcome(checkpoint.command_id, Phase.RESTARTING, "report_pending")
+        self._clear_checkpoint()
+        self._record(checkpoint.command_id, Phase.DONE, status, str(final.get("result_code") or ""))
+        self._log("info", "[Commands] Command %s finished: %s", checkpoint.command_id, status)
+        return CommandOutcome(checkpoint.command_id, status, str(final.get("result_code") or ""))
+
+    def _decide(self, checkpoint: Checkpoint, now: datetime) -> Optional[dict]:
+        """``succeeded`` once the computer booted after the restart was scheduled; ``failed`` after the window."""
+        current = self._boot_time()
+        initiated = _parse(checkpoint.initiated_at) or now
+        # Without a boot time from before the restart, the scheduling time is the reference.
+        reference = _parse_wire(checkpoint.pre_boot) or initiated
+        if current is not None and current > reference + BOOT_TOLERANCE:
+            return {"status": "succeeded", "boot_time": wire_time(current)}
+        if now >= initiated + timedelta(seconds=checkpoint.delay_seconds) + RESTART_GRACE:
+            return {"status": "failed", "result_code": "restart_did_not_happen"}
+        return None
+
+
+def _parse(value: Any) -> Optional[datetime]:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _parse_wire(value: Any) -> Optional[datetime]:
+    if not isinstance(value, str):
+        return None
+    try:
+        return parse_wire_time(value)
+    except ValueError:
+        return None
+
+
+__all__ = ["Checkpoint", "CommandExecutor", "CommandOutcome", "Phase", "RejectReason"]

@@ -10,6 +10,8 @@ Modeled after self-hosted agent runners (GitHub Actions Runner, Buildkite Agent)
   monitoring policy sync (ETag) + PnP/USB device observations, and optional license checks using
   monotonic deadlines, fleet jitter, bounded exponential backoff, ``Retry-After`` precedence, and
   an auth-revocation circuit breaker.
+- Carries out signed backend commands (capability ``commands_v1``, Windows only): verifies each envelope against
+  a pinned key, acknowledges, restarts, and reports the result after the reboot (``src/core/commands``).
 - Persists non-secret operational telemetry atomically to ``runtime_state.json``.
 """
 
@@ -38,10 +40,14 @@ from ..agent_api import (
 )
 from ..agent_api.client import (
     CAPABILITY_ACTIVITY,
+    CAPABILITY_COMMANDS,
     CAPABILITY_COMPUTING_PROFILE,
     CAPABILITY_DEVICE_OBSERVATIONS,
     CAPABILITY_LICENSE_CHECKS,
 )
+from ..commands import CommandExecutor, PinnedCommandKeys, restart_windows, supports_commands, tls_is_verified
+from ..commands import boot_time as os_boot_time
+from ..commands.envelope import MAX_CLOCK_SKEW_SECONDS
 from ..licensing import CheckResult, CheckStatus, SafetyPolicy, parse_checks, preset_executables, result_body, run_check
 from ..licensing.checks import KEY_PATTERN
 from ..licensing.probes import default_allowed_roots
@@ -113,6 +119,8 @@ class RunnerConfig:
     enable_state_reporting: bool = True
     enable_device_observations: bool = True
     enable_activity_reporting: bool = True
+    # Signed backend commands (restart). None: on where the agent can restart the computer (Windows, design D6).
+    enable_commands: Optional[bool] = None
     use_lock: bool = True
     mode: str = "daemon"
     agent_version: str = "0.0.0"
@@ -148,6 +156,8 @@ class AgentRunner:
         device_scanner: Optional[Callable[[], dict[str, ObservedDevice]]] = None,
         clock: Callable[[], float] = time.time,
         monotonic: Callable[[], float] = time.monotonic,
+        boot_time: Callable[[], Optional[datetime]] = os_boot_time,
+        restarter: Callable[[int, str], tuple[bool, str]] = restart_windows,
     ):
         self._store = store
         self._config = config or RunnerConfig()
@@ -158,6 +168,14 @@ class AgentRunner:
         self._device_scanner = device_scanner or _scan_pnp_devices
         self._clock = clock
         self._monotonic = monotonic
+        self._boot_time = boot_time
+        self._restarter = restarter
+        self._commands_enabled = (
+            supports_commands() if self._config.enable_commands is None else self._config.enable_commands
+        )
+        self._pinned_keys = PinnedCommandKeys(store.directory, logger=self._logger)
+        self._command_executor: Optional[CommandExecutor] = None
+        self._clock_skew: Optional[float] = None
 
         self._stop_event = threading.Event()
         self._reload_event = threading.Event()
@@ -331,6 +349,18 @@ class AgentRunner:
         self._policy_etag = ""
         self._watch_list = None
         self._license_etag = ""
+        self._command_executor = CommandExecutor(
+            self._client,
+            self._store.directory,
+            agent_uid=identity.agent_uid,
+            backend_key=identity.backend_key,
+            pinned_keys=self._pinned_keys.load,
+            server_now=self._server_now,
+            boot_time=self._boot_time,
+            restarter=self._restarter,
+            clock=lambda: datetime.fromtimestamp(self._clock(), tz=timezone.utc),
+            logger=self._logger,
+        )
         if previous_uid and previous_uid != identity.agent_uid:
             self._license_outbox.clear()
         self._device_reporter = DeviceObservationReporter(
@@ -376,6 +406,7 @@ class AgentRunner:
                 info.backend_key,
             )
         skew = compute_clock_skew_seconds(info.server_time, now=self._clock())
+        self._clock_skew = skew
         if skew is not None:
             abs_skew = abs(skew)
             if abs_skew >= CLOCK_SKEW_CRITICAL_SECONDS:
@@ -395,7 +426,7 @@ class AgentRunner:
         if self._client is None:
             return False, self._config.unenrolled_poll_interval_s, 0, "not enrolled"
         try:
-            self._client.heartbeat(agent_version=self._config.agent_version)
+            heartbeat = self._client.heartbeat(agent_version=self._config.agent_version)
         except errors.Unauthenticated as error:
             delay = self._heartbeat_tracker.record_failure(str(error), is_auth_error=True)
             if self._heartbeat_tracker.is_auth_tripped:
@@ -437,6 +468,7 @@ class AgentRunner:
         self._heartbeat_tracker.record_success()
         sent = self._outbox.flush(self._client)
         self._flush_license_reports()
+        self._run_commands(heartbeat.pending_commands)
         self._persist_state(
             state=RunnerLifecycleState.RUNNING,
             last_heartbeat_at=self._now_iso(),
@@ -446,6 +478,59 @@ class AgentRunner:
         )
         next_delay = jittered_interval(self._config.heartbeat_interval_s, jitter_ratio=self._config.jitter_ratio)
         return True, next_delay, sent, None
+
+    def _server_now(self) -> Optional[datetime]:
+        """Local time corrected to the backend clock; None when the offset is unknown or over 60 s (design T5)."""
+        skew = self._clock_skew
+        if skew is None or abs(skew) > MAX_CLOCK_SKEW_SECONDS:
+            return None
+        return datetime.fromtimestamp(self._clock() - skew, tz=timezone.utc)
+
+    def _ensure_command_keys(self) -> None:
+        """Pin the backend's command keys once, and only over verified TLS (design D2). Never replaces a pin."""
+        if self._pinned_keys.load() or self._client is None or self._identity is None:
+            return
+        if not tls_is_verified(self._identity.extra.get("tls_verify", True)):
+            self._logger.warning(
+                "[Commands] No command key pinned and TLS verification is off; commands will be refused."
+            )
+            return
+        try:
+            keys = self._client.get_command_keys()
+        except errors.AgentApiError as error:
+            self._logger.warning("[Commands] Fetching command keys failed: %s", error)
+            return
+        self._pinned_keys.pin(keys, source="tls_fetch")
+
+    def _run_commands(self, pending: int) -> int:
+        """Finish a command left from before a restart, then claim and run pending ones. Returns handled count."""
+        executor = self._command_executor
+        if not self._commands_enabled or executor is None or CAPABILITY_COMMANDS not in self._capabilities:
+            return 0
+        try:
+            finished = executor.resume()
+            if finished is not None:
+                self._persist_state(last_command_id=finished.command_id, last_command_status=finished.status)
+            checkpoint = executor.load_checkpoint()
+            if pending <= 0 and checkpoint is None:
+                return 0
+            if pending <= 0 and checkpoint.phase != "acking":
+                return 0
+            self._ensure_command_keys()
+            if self._server_now() is None:
+                self._probe_backend_info()  # refresh the clock offset before deciding on expiry
+            handled = 0
+            for envelope in self._client.claim_commands() if self._client is not None else []:
+                outcome = executor.handle(envelope)
+                handled += 1
+                self._persist_state(last_command_id=outcome.command_id, last_command_status=outcome.status)
+            return handled
+        except errors.AgentApiError as error:
+            self._logger.warning("[Commands] Command cycle failed: %s", error)
+            return 0
+        except Exception:
+            self._logger.exception("[Commands] Unexpected error while running commands.")
+            return 0
 
     def _run_state_sync(self) -> tuple[bool, float]:
         if self._client is None or self._state_reporter is None or not self._config.enable_state_reporting:

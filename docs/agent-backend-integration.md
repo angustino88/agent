@@ -87,6 +87,7 @@ Redirects are never followed. Implementation: `src/core/agent_api/signing.py`, `
 | Monitoring policy | — | `GET /agent/monitoring-policy` every 2 min with ETag (`MonitoringCtrl`, `AgentRunner`) |
 | License checks | — | `GET /agent/license-checks` with ETag, then each due run persisted in `license_report_outbox.json` and sent to `POST /agent/license-checks/{key}/actions/report` (`LicenseCollector`, `BackendModel`, `AgentRunner`); the backend matches by license serial and updates expiry and version |
 | Backend available | `GET <backend root>` | `GET /agent/info` |
+| Remote restart | — | heartbeat `pending_commands` → `POST /agent/commands/actions/claim` → verify → `POST /agent/commands/{id}/actions/report` (`CommandExecutor`, `AgentRunner`; Windows service only, capability `commands_v1`) |
 
 The backend decides booking eligibility (approval, this computer's bench, time window). A backend
 with the `booking_refusal_reasons` capability says why it refuses a code (`refusal.code`:
@@ -102,6 +103,31 @@ follow the person's Lab Mango role: lab coordinators and administrators get them
 not enrolled, an older backend, or a local account Lab Mango does not know (such as `adminlab`). A
 person Lab Mango knows but who is not an operator does not get the screens even if listed locally.
 This only enables screens on the computer; the backend checks every action itself.
+
+### Remote commands (restart)
+
+An operator queues a restart in Lab Mango; the backend refuses it during an in-progress booking unless
+overridden with a reason. Design and state machine: lab-mango `docs/proposals/agent-remote-restart.md`.
+The agent (`src/core/commands`, run by `AgentRunner` in the Windows service) does no booking or activity
+check of its own, but runs nothing unless every check passes:
+
+1. The envelope's Ed25519 signature verifies against a **pinned** command key (context
+   `labmango-agent-command-v1`; golden vector `tests/commands/command_signature_vector.json`, a copy of the
+   backend's). `agent_uid` and `backend_key` are its own; `expires_at` has not passed by backend-corrected
+   time (offset from `/agent/info`; unknown or over 60 s → `clock_untrusted`); the `command_id` is not in the
+   journal; the action is `restart` with `delay_seconds` 10–600. A refusal is reported as
+   `rejected_by_agent` with that reason code.
+2. It writes `command_checkpoint.json` with the boot time, then reports `acked` and **restarts only after
+   the backend accepts it**. `409` (cancelled or expired meanwhile) stops it; no answer is retried on the
+   next claim until `expires_at`.
+3. `reboot_pending`, then `shutdown.exe /r /t <delay> /c <message> /d p:4:1` (no shell).
+4. After the reboot, a newer boot time reports `succeeded`; the same boot time after delay + 5 min reports
+   `failed` (`restart_did_not_happen`).
+
+**Command keys** are pinned in `command_keys.json` in the agent home, from the installer, from the
+enrollment response, or by one `GET /agent/command-keys`. Network sources are used only with TLS
+verification on, and an existing pin is never replaced by a fetch. With TLS off and no installer key every
+command is refused (`no_pinned_key`). To pin a rotated key, re-enroll or install the new installer.
 
 ### Device observations
 

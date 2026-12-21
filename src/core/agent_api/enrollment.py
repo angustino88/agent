@@ -113,9 +113,23 @@ def enroll(
             raise errors.AgentApiError("Backend enrolled a different agent UID.", code="identity_mismatch")
         identity = identity.enrolled(enrolled.enrolled_at)
         store.save(identity)
+        _pin_command_keys(store, enrolled.command_verify_keys, verify=verify, logger=logger)
         return identity
     finally:
         client.close()
+
+
+def _pin_command_keys(store: IdentityStore, keys: tuple, *, verify: bool | str, logger: Optional[object]) -> None:
+    """Pin the enrollment response's command keys, only over verified TLS (design D2). New enrollment replaces."""
+    from ..commands.keys import PinnedCommandKeys, tls_is_verified
+
+    if not keys:
+        return
+    if not tls_is_verified(verify):
+        if logger is not None:
+            logger.warning("[Commands] TLS verification is off: command keys from enrollment are not pinned.")
+        return
+    PinnedCommandKeys(store.directory, logger=logger).pin(keys, source="enrollment", replace=True)
 
 
 def load_credentials(store: IdentityStore) -> tuple[Optional[AgentIdentity], Optional[AgentKey]]:
