@@ -46,6 +46,10 @@ set "EXIT_CODE=0"
 if defined CI set "QUIET=1"
 if defined BATCH_NO_PAUSE set "QUIET=1"
 
+REM Before the arguments are read: "shift" also moves %0, and %~dp0 would then mean the current folder.
+for %%I in ("%~dp0..") do set "PARENT_DIR=%%~fI"
+for %%I in ("%~dp0.") do set "SCRIPT_DIR=%%~fI"
+
 REM ---- Parse CLI arguments ---------------------------------------------------
 :parse_args
 if "%~1"=="" goto :args_done
@@ -118,8 +122,6 @@ if /I not "%MODE%"=="desktop" if /I not "%MODE%"=="service" if /I not "%MODE%"==
 REM ---- Resolve executable path (supports _internal\setup.bat or root setup.bat)
 set "APP_ROOT="
 set "EXEC_FILE="
-for %%I in ("%~dp0..") do set "PARENT_DIR=%%~fI"
-for %%I in ("%~dp0.") do set "SCRIPT_DIR=%%~fI"
 
 if exist "%PARENT_DIR%\%APP_NAME%.exe" (
     set "APP_ROOT=%PARENT_DIR%"

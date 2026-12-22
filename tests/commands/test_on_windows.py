@@ -88,7 +88,7 @@ def _rights(path: str, provider: str = "") -> set[str]:
             "powershell.exe",
             "-NoProfile",
             "-Command",
-            f"(Get-Acl -LiteralPath '{provider}{path}').GetAccessRules($true, $true,"
+            f"(Get-Item -LiteralPath '{provider}{path}').GetAccessControl().GetAccessRules($true, $true,"
             " [Security.Principal.SecurityIdentifier]) | % { $_.IdentityReference.Value + ' ' +"
             " [string]($_.FileSystemRights) + [string]($_.RegistryRights) }",
         ],
