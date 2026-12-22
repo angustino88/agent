@@ -34,6 +34,8 @@ choco install labmango -y `
 Remove-Item Env:LABMANGO_AGENT_GRANT
 labmango-agent doctor
 ```
+The install warns when the service is enrolled but the desktop app got no key; run `labmango-agent service connect-app`
+as administrator then.
 
 ### Custom install path, both tray + service, no desktop shortcut
 The service runs this folder's program as SYSTEM, so outside Program Files the install stops unless you confirm with

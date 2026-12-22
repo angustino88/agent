@@ -60,7 +60,7 @@ from ..commands.envelope import MAX_CLOCK_SKEW_SECONDS
 from ..licensing import CheckResult, CheckStatus, SafetyPolicy, parse_checks, preset_executables, result_body, run_check
 from ..licensing.presets import preset_commands
 from ..licensing.checks import KEY_PATTERN
-from ..licensing.probes import default_allowed_roots
+from ..licensing.probes import default_allowed_roots, default_program_roots
 from ..monitoring import (
     PNP_COLLECTOR_KEY,
     ComputingProfileReporter,
@@ -420,6 +420,12 @@ class AgentRunner:
         )
         return True
 
+    def _reload_changed_key(self) -> bool:
+        identity, key = load_credentials(self._store)
+        if key is None or self._identity is None or key.public_key_sha256 == self._identity.public_key_sha256:
+            return False
+        return self.reload_identity()
+
     def _probe_backend_info(self) -> Optional[float]:
         """Fetch ``GET /agent/info`` to refresh capabilities and detect clock skew."""
         if self._client is None:
@@ -460,6 +466,10 @@ class AgentRunner:
         try:
             heartbeat = self._client.heartbeat(agent_version=self._config.agent_version)
         except errors.Unauthenticated as error:
+            if self._reload_changed_key():  # enrolled again while this process runs
+                self._heartbeat_tracker.record_success()
+                self._probe_backend_info()
+                return False, 1.0, 0, str(error)
             delay = self._heartbeat_tracker.record_failure(str(error), is_auth_error=True)
             if self._heartbeat_tracker.is_auth_tripped:
                 self._logger.error(
@@ -668,6 +678,7 @@ class AgentRunner:
         verify = self._identity.extra.get("tls_verify", True) if self._identity else True
         return SafetyPolicy(
             allowed_roots=default_allowed_roots(),
+            program_roots=default_program_roots(),
             trusted_paths=frozenset(preset_executables()),
             allow_configured_paths=bool(verify),
             fixed_commands=preset_commands() if self._config.is_service else None,
@@ -726,6 +737,8 @@ class AgentRunner:
             last = self._license_last_run.get(check.key)
             if last is not None and (now_dt - last).total_seconds() < check.interval_minutes * 60:
                 continue
+            if not policy.may_run(check.probe):
+                continue  # the desktop app runs and reports it; a refusal from here would hide its result
             result = self._license_runner(check, policy)
             self._license_last_run[check.key] = now_dt
             executed += 1

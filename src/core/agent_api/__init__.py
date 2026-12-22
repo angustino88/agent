@@ -6,6 +6,7 @@ the desktop app, the ``enroll``/``status`` command line and tests alike.
 
 from . import errors
 from .client import AgentApiClient
+from .desktop_identity import DesktopIdentityStore
 from .enrollment import AlreadyEnrolled, canonical_agent_uid, enroll, load_credentials
 from .identity import (
     AgentIdentity,
@@ -27,6 +28,7 @@ __all__ = [
     "AgentKey",
     "AlreadyEnrolled",
     "BookingResult",
+    "DesktopIdentityStore",
     "FileKeyStore",
     "IdentityStore",
     "KeyringKeyStore",

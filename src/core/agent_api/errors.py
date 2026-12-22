@@ -9,6 +9,10 @@ from __future__ import annotations
 from typing import Any, Optional
 
 
+# 403 for the desktop app: the service of this computer sends this report itself.
+REPORTED_BY_SERVICE = "reported_by_service"
+
+
 class AgentApiError(Exception):
     """Base class. ``status`` is ``None`` when no HTTP response was received."""
 

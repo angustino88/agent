@@ -151,3 +151,19 @@ def test_payload_too_large_413_clears_pending_batch(reporter, session, clock):
     assert reporter.report([device()]) is not None
     keys = [s.headers["Idempotency-Key"] for s in session.sent if s.url.endswith("/report")]
     assert len(keys) == 2 and keys[0] != keys[1]
+
+
+def test_a_report_the_service_sends_itself_is_not_repeated_every_scan(reporter, session, clock):
+    session.queue(200, POLICY).queue(403, {"error": {"code": "reported_by_service", "message": "no"}})
+    assert reporter.report([device()]) is None
+    sent = len(session.sent)
+    clock.now += 5
+    assert reporter.report([device()]) is None
+    assert len(session.sent) == sent
+
+
+def test_a_stored_sequence_from_a_clock_that_was_ahead_is_not_continued(reporter, session, clock):
+    reporter._state["sequence"] = int((clock.now + 86400) * 1000)
+    session.queue(200, POLICY).queue(200, ack())
+    reporter.report([device()])
+    assert bodies(session)[-1]["sequence"] == int(clock.now * 1000)

@@ -74,6 +74,7 @@ if ($isInstalledHere -and (Test-Path $setupBat)) {
         Invoke-Quietly "sc.exe delete $serviceName"
     }
     Invoke-Quietly "schtasks.exe /delete /tn $appName /f"
+    Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name $appName -ErrorAction SilentlyContinue
 }
 
 # ------------------------------
@@ -130,8 +131,9 @@ if (Test-Path $registryPath) {
 # ------------------------------
 # 6. Agent state retention (preserve identity/outbox unless /PurgeState)
 # ------------------------------
-# Users can write to the folder in ProgramData, so it may be or hold a link to another place. "rd /s" removes links
-# without following them; a link in place of the folder's parent is left alone.
+# Users can write to the folder in ProgramData, so it may be or hold a link to another place. It is first moved to a
+# folder only administrators can open, so nobody can change it while it is deleted; "rd /s" removes links without
+# following them. A link in place of the folder's parent is left alone.
 $programDataDir = Join-Path $Env:ProgramData $appName
 $agentStateDir = Join-Path $programDataDir 'agent'
 function Remove-Tree([string]$Path) {
@@ -142,8 +144,20 @@ if ($purgeState -and (Test-Path $agentStateDir)) {
     if ((Get-Item -Path $programDataDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
         Write-Warning "$programDataDir is a link; not purged. Check where it leads and remove it by hand."
     } else {
-        Remove-Tree $agentStateDir
+        $purgeDir = Join-Path $Env:ProgramFiles "${appName}_purge_$([Guid]::NewGuid().ToString('N'))"
+        New-Item -Path $purgeDir -ItemType Directory | Out-Null
+        Invoke-Quietly "icacls.exe `"$purgeDir`" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F /grant:r *S-1-5-32-544:(OI)(CI)F"
+        try {
+            [System.IO.Directory]::Move($agentStateDir, (Join-Path $purgeDir 'agent'))
+        } catch {
+            Write-Warning "$agentStateDir could not be moved for deletion ($_); not purged. Remove it by hand."
+        }
+        Remove-Tree $purgeDir
     }
+}
+$desktopIdentityKey = "HKLM:\SOFTWARE\$appName\DesktopApp"
+if ($purgeState -and (Test-Path $desktopIdentityKey)) {
+    Remove-Item -Path $desktopIdentityKey -Recurse -Force
 }
 $serviceStateDir = Join-Path $Env:SystemRoot "System32\config\systemprofile\AppData\Local\$appName\agent"
 if ($purgeState -and (Test-Path $serviceStateDir)) {

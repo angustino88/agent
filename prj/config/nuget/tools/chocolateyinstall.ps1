@@ -53,10 +53,15 @@ $installPath = if ($pp.InstallPath) {
     Join-Path $Env:ProgramFiles $appName
 }
 
+$installedService = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+$runKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
 $mode = if ($pp.Mode) {
     $pp.Mode.Trim()
 } elseif ($recorded -and $recorded.Mode) {
     [string]$recorded.Mode
+} elseif ($installedService) {
+    # An earlier version set this computer up; only administrators can create services and machine-wide startup entries.
+    if ((Get-ItemProperty -Path $runKey -ErrorAction SilentlyContinue).$appName) { 'Both' } else { 'Service' }
 } else {
     'Desktop'
 }
@@ -111,7 +116,8 @@ if ($expectedSha256 -and ($expectedSha256 -notmatch '^\{\{')) {
 # 2. Belt-and-suspenders: stop running service/process before replacing binaries
 # ------------------------------
 $svc = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
-$serviceWasRunning = ($svc -and $svc.Status -eq 'Running')
+# "choco upgrade" has already stopped the service (chocolateybeforemodify.ps1), so its start type counts too.
+$serviceWasRunning = ($svc -and ($svc.Status -eq 'Running' -or $svc.StartType -eq 'Automatic'))
 if ($svc -and $svc.Status -ne 'Stopped') {
     Write-Host "Stopping running service '$serviceName' before file extraction..." -ForegroundColor Yellow
     Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue
@@ -135,7 +141,9 @@ try {
     Expand-Archive -Path $zipPath -DestinationPath $stageDir -Force
 
     if ((Test-Path $installPath) -and -not $keepExisting) {
-        if ((Get-ChildItem -Path $installPath -Force | Select-Object -First 1) -and -not (Test-Path $exePath)) {
+        # The default folder and the recorded one are ours, also when an earlier copy was interrupted.
+        $isOurs = $wasAllowed -or ($installPath -ieq (Join-Path $Env:ProgramFiles $appName)) -or (Test-Path $exePath)
+        if (-not $isOurs -and (Get-ChildItem -Path $installPath -Force | Select-Object -First 1)) {
             throw "$installPath holds other files and no $appName.exe; choose an empty folder."
         }
         Write-Host "Replacing existing installation in $installPath (preserving %PROGRAMDATA%\$appName\agent)..." -ForegroundColor Yellow
@@ -223,6 +231,8 @@ if ($pp.EnrollUrl -and $pp.AgentUid) {
         Write-Host "Agent enrolled successfully." -ForegroundColor Green
     } elseif ($enrollRc -eq 6) {
         Write-Host "Already enrolled as agent $($pp.AgentUid); continuing." -ForegroundColor Yellow
+    } elseif ($enrollRc -eq 7) {
+        Write-Warning "The service is enrolled, but the desktop app is not connected yet. Run as administrator: labmango-agent service connect-app"
     } else {
         throw "Agent enrollment failed with exit code $enrollRc."
     }

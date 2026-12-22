@@ -21,9 +21,6 @@ from .signing import AgentKey, b64url, b64url_decode
 KEYRING_SERVICE = "labmango_agent"
 
 
-APP_KEY_FOLDER = "app_keys"
-
-
 def canonical_agent_uid(value: str) -> str:
     """The backend compares the header to ``str(UUID(...))``: lowercase, hyphenated."""
     try:
@@ -138,15 +135,6 @@ class FileKeyStore:
             pass
 
 
-class AppKeyStore(FileKeyStore):
-    """The desktop app's own key, readable by everyone who can sign in to this computer: the app runs as any of
-    them. It can report and handle bookings, but the backend refuses it on the command routes."""
-
-    def save(self, agent_uid: str, key: AgentKey) -> None:
-        self._dir.mkdir(parents=True, exist_ok=True)
-        atomic_write(self._path(agent_uid), b64url(key.private_bytes))
-
-
 def _restrict_windows_acl(folder: Path, *, include_user: bool) -> None:
     """Best-effort Windows ACL tightening of a key folder: SYSTEM, Administrators, and maybe the current user."""
     import getpass
@@ -232,7 +220,6 @@ class IdentityStore:
         stores = [self._key_store]
         if not isinstance(self._key_store, FileKeyStore):
             stores.append(FileKeyStore(self._dir / "keys"))
-        stores.append(AppKeyStore(self._dir / APP_KEY_FOLDER))
         for store in stores:
             key = store.load(identity.agent_uid)
             if key is not None and key.public_key_sha256 == identity.public_key_sha256:
@@ -247,20 +234,19 @@ class IdentityStore:
         if identity is not None:
             self._key_store.delete(identity.agent_uid)
             FileKeyStore(self._dir / "keys").delete(identity.agent_uid)
-            AppKeyStore(self._dir / APP_KEY_FOLDER).delete(identity.agent_uid)
         try:
             self.path.unlink()
         except FileNotFoundError:
             pass
 
 
-def atomic_write(path: Path, text: str, *, private: bool = False) -> None:
+def atomic_write(path: Path, content: str | bytes, *, private: bool = False) -> None:
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     try:
         if private and os.name == "posix":
             os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(content.encode("utf-8") if isinstance(content, str) else content)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp, path)

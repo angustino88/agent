@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from prj.config.builder.extension.setup_file_generator import generate_setup_file
+
 TOOLS = Path(__file__).resolve().parents[2] / "prj" / "config" / "nuget" / "tools"
 pytestmark = pytest.mark.skipif(sys.platform != "win32" or not os.environ.get("CI"), reason="needs a Windows CI run")
 TOKENS = {
@@ -130,3 +132,37 @@ def test_the_exit_code_of_the_agent_reaches_the_script(run):
     result = execute("chocolateyinstall.ps1", params)  # whoami.exe refuses these arguments with exit code 1
     assert result.returncode != 0
     assert "exit code 1" in " ".join((result.stdout + result.stderr).split())
+
+
+def test_an_interrupted_copy_is_repaired_in_the_default_folder(run):
+    execute, target, _ = run
+    target.mkdir()
+    (target / "half.dll").write_text("half", encoding="utf-8")  # the program itself is missing
+    result = execute("chocolateyinstall.ps1", QUIET)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (target / "LabMangoCiTest.exe").is_file() and not (target / "half.dll").exists()
+
+
+@pytest.mark.parametrize("mode", ["desktop", "service"])
+def test_setup_refuses_a_folder_outside_program_files(tmp_path, mode):
+    app = tmp_path / "Lab Mango (x86)" / "LabMangoCiTest"
+    generate_setup_file("LabMangoCiTest", app / "_internal", service_name="LabMangoCiTestAgent")
+    (app / "LabMangoCiTest.exe").write_bytes(b"not a program")
+
+    def setup(program_files: Path, *arguments: str) -> str:
+        done = subprocess.run(
+            ["cmd", "/d", "/c", str(app / "_internal" / "setup.bat"), *arguments, "--quiet"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env={**os.environ, "ProgramFiles": str(program_files), "ProgramFiles(x86)": "", "ProgramW6432": ""},
+        )
+        return done.stdout
+
+    refused = "Refusing to set up a program outside Program Files"
+    assert refused in setup(tmp_path / "Program Files", "install", "--mode", mode)
+    assert refused in setup(tmp_path / "Lab Mango (x86)" / "Lab", "install", "--mode", mode)
+    # Accepted, then stopped: the program is none. Only the service mode, which leaves no scheduled task behind.
+    if mode == "service":
+        assert refused not in setup(tmp_path / "lab mango (X86)", "install", "--mode", mode)
+        assert refused not in setup(tmp_path / "x", "install", "--mode", mode, "--allow-custom-path")

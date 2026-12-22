@@ -113,6 +113,7 @@ tests/                    pytest: agent_api, runtime, monitoring, licensing, app
 | Path (Windows) | Content | Compatibility |
 |---|---|---|
 | `%PROGRAMDATA%\LabMango\agent\identity.json` | Agent UID, server URL, backend key, key store tier | Written by `enroll` |
+| `HKLM\SOFTWARE\LabMango\DesktopApp` | The desktop app's identity and key on a computer enrolled by an administrator; replaces the shared `identity.json` | Users read, administrators write |
 | `%SystemRoot%\System32\config\systemprofile\AppData\Local\LabMango\agent\` (*service folder*) | The Windows service's own `identity.json`, `keys\`, `commands\`, observations, logs | Written by an elevated `enroll`; never read from ProgramData |
 | Credential Manager `labmango_agent` / `keys\` | Ed25519 private key | Never leaves the computer |
 | `%PROGRAMDATA%\LabMango\agent\session_log_outbox.json` | Session logs not yet acknowledged | |

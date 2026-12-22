@@ -30,6 +30,7 @@ from ..agent_api.models import MonitoringPolicy, ObservationAck
 from .devices import ObservedDevice
 
 _MAX_SEQUENCE = 9007199254740991
+_MAX_SEQUENCE_LEAD_MS = 5 * 60 * 1000
 
 
 class DeviceObservationReporter:
@@ -117,7 +118,10 @@ class DeviceObservationReporter:
             if not force and not self._due(fingerprint, policy):
                 return None
 
-            sequence = min(_MAX_SEQUENCE, max(int(self._state.get("sequence", 0)) + 1, int(self._clock() * 1000)))
+            now_ms, last = int(self._clock() * 1000), int(self._state.get("sequence", 0))
+            if last > now_ms + _MAX_SEQUENCE_LEAD_MS:
+                last = 0  # stored while this computer's clock was ahead; the backend refuses such numbers
+            sequence = min(_MAX_SEQUENCE, max(last + 1, now_ms))
             body = {
                 "generation_key": policy.generation_key,
                 "collector_key": self._collector_key,
@@ -162,6 +166,9 @@ class DeviceObservationReporter:
         except (errors.Unauthenticated, errors.NotEnrolled):
             raise
         except errors.AgentApiError as error:
+            if error.code == errors.REPORTED_BY_SERVICE:
+                self._clear(batch, sent=True)  # nothing to add until the devices change or the report is due again
+                return None
             if not error.is_retryable:
                 self._log("error", f"batch rejected permanently: {error}")
                 self._clear(batch, sent=False)

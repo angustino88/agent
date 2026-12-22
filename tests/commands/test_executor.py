@@ -343,3 +343,14 @@ def test_a_forged_envelope_does_not_use_up_the_real_commands_id(executor, world)
     assert world.restarts == []
     assert executor.handle(raw).status == Phase.RESTARTING
     assert len(world.restarts) == 1
+
+
+@pytest.mark.parametrize("change", [{"sig": "A" * 86}, {"v": 9}])
+def test_a_forged_copy_does_not_disturb_a_command_waiting_for_its_ack(executor, client, world, change):
+    raw = envelope()
+    client.fail["acked"] = errors.BackendUnreachable("down")
+    assert executor.handle(raw).result_code == "ack_pending"
+    executor.handle({**raw, **change})
+    assert "rejected_by_agent" not in client.statuses()
+    assert executor.handle(raw).status == Phase.RESTARTING
+    assert len(world.restarts) == 1

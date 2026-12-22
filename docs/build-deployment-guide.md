@@ -371,6 +371,9 @@ setup.bat uninstall [--quiet]      REM also accepts legacy `-1`
 - **Service mode (`--mode service` / `--service`)**: installs the native `LabMangoAgent`
   Windows Service with automatic SCM crash recovery (`LabMango.exe service install [--start]`).
 
+Every mode refuses a program folder outside Program Files, because the app runs with the rights of whoever signs in
+and the service as SYSTEM. `--allow-custom-path` accepts a folder that no user can write to.
+
 ### 10.2 Chocolatey / NuGet Package (`labmango.<version>.nupkg`)
 
 `tools/build/scripts/build_nuget.py` validates the ZIP (`LabMango.exe` + `setup.bat`),

@@ -24,14 +24,15 @@ LabMango unenroll [--yes]
 From source: `python src/main.py enroll ...` or `python src/agent_cli.py enroll ...`.
 The grant can also come from `LABMANGO_AGENT_GRANT` or a hidden prompt; it is never written to
 disk or logs. Exit codes follow lab-mango `docs/agent-platform/agent-cli.md`
-(0 ok, 2 grant, 3 proof, 4 conflict or enrolled as another agent, 5 unreachable, 6 already enrolled as this agent).
+(0 ok, 2 grant, 3 proof, 4 conflict or enrolled as another agent, 5 unreachable, 6 already enrolled as this agent, 7 the service is enrolled but the desktop app is not connected).
 `--ca-bundle` sets a custom CA; `--insecure` allows `http://` and skips TLS checks (testing only).
 
 State lives in `%PROGRAMDATA%\LabMango\agent\` (override with `LABMANGO_AGENT_HOME`):
 `identity.json` (agent UID, server URL and backend key, no secrets) and the private key in the Windows
 Credential Manager via `keyring` (`os_keystore`); a `keys\` file is the `software` fallback.
 The Windows service has its own folder; see "The service's own folder" below.
-Enrolled as administrator, the app gets a key of its own in `app_keys\`, which every user of the computer can read.
+Enrolled as administrator, the app gets a key of its own in the registry (`HKLM\SOFTWARE\LabMango\DesktopApp`): every
+user of the computer can read it, only administrators can change it. An identity in the shared folder is then ignored.
 Enrolled by a normal user, the key is in that user's Credential Manager and only their app can use it.
 
 ## TLS
@@ -158,16 +159,27 @@ journal and logs. Only SYSTEM and administrators can write there or in any folde
 or writes `%PROGRAMDATA%\LabMango\agent`, which any user can change, and ignores `--home` and
 `LABMANGO_AGENT_HOME`. Nothing is moved over from the old place. The service starts
 no program the backend names: of the license checks it runs only the built-in ones (Vector License Client,
-`-listlicenses`), with their own arguments; others are reported as `path_not_allowed`. It names Windows tools (`shutdown.exe`, `taskkill.exe`, `icacls.exe`, `sc.exe`) by full path.
+`-listlicenses`), with their own arguments; it leaves the others to the desktop app. It names Windows tools (`shutdown.exe`, `taskkill.exe`, `icacls.exe`, `sc.exe`) by full path.
 
 - `enroll` run **as administrator** enrolls the service and gives the desktop app its own key (`PUT /agent/app-key`), because
   the app runs as whoever is signed in. The backend refuses that key on the command routes, so a user who reads it
-  cannot fetch commands or fake their results. `service connect-app` repeats this step. Run by a
+  cannot fetch commands or fake their results. `service connect-app` repeats this step. Nothing is
+  written to or deleted from the shared folder, where a user could have put a link. Run by a
   normal user it enrolls only the desktop app and says so.
 - **Computers enrolled before this change** are enrolled once more, as administrator, with a new grant from the web
   app. The old key is not taken over: it was readable by users. Until then the service logs that it is not enrolled
   and sends no heartbeat; the desktop app keeps working with the old key.
-- `status`, `doctor` and `unenroll` run as administrator look at the service; `unenroll` removes both identities.
+- `status`, `doctor` and `unenroll` run as administrator look at the service; `unenroll` removes
+  the service's identity and the app's key. An identity a user enrolled in the shared folder is removed by that user.
+- "Re-enroll" in the web app ends the old key. Running `enroll` with the new grant then replaces it: the stored key is
+  kept only while the backend accepts it. A running service or app picks the new key up at its next heartbeat.
+- The desktop app starts no program from ProgramData, where every user can put files. With administrator rights and
+  an identity from the shared folder it runs only the built-in license checks.
+- While the service sends heartbeats, the backend refuses the app's device list, computer details and built-in license
+  results (`403 reported_by_service`); the app drops them quietly.
+- **Known limit:** the app starts with the highest rights of the signed-in user, because its self-update replaces
+  files in Program Files. For an administrator that means full rights while it writes logs and outboxes to the shared
+  folder.
 - The service sends no activity report: only the app sees who uses the computer.
 - Session logs the desktop app has not sent are sent by the desktop app only, no longer by the service.
 

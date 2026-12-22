@@ -10,12 +10,13 @@
     labmango-agent version [--json]
 
 Exit codes for ``enroll``: 0 enrolled, 2 invalid or expired grant, 3 key proof rejected,
-4 already enrolled / conflict, 5 backend unreachable, 1 anything else.
+4 conflict or enrolled as another agent, 5 backend unreachable, 6 already enrolled as this agent,
+7 the service is enrolled but the desktop app is not connected yet, 1 anything else.
 ``status`` exits 0 only when a heartbeat to the backend succeeds right now.
 ``doctor`` exits 0 when no checks fail (warnings are allowed).
 
 Windows: the service has its own state folder that no user can write (``src/core/winsys.py``). ``enroll`` run as
-administrator enrolls the service and gives the desktop app a copy of the identity; ``status``, ``doctor`` and
+administrator enrolls the service and gives the desktop app a key of its own; ``status``, ``doctor`` and
 ``unenroll`` run as administrator look at the service. ``--home`` always means that one folder.
 
 Runs without Qt. The packaged app forwards these sub-commands here from ``main.py``.
@@ -41,6 +42,7 @@ from src.core.agent_api import (  # noqa: E402
     AgentApiClient,
     AlreadyEnrolled,
     AgentKey,
+    DesktopIdentityStore,
     IdentityStore,
     SessionLogOutbox,
     default_agent_home,
@@ -48,10 +50,12 @@ from src.core.agent_api import (  # noqa: E402
     errors,
     load_credentials,
 )
-from src.core.agent_api.identity import APP_KEY_FOLDER, AppKeyStore, atomic_write, service_identity_store  # noqa: E402
+from src.core.agent_api.desktop_identity import clear_managed, load_managed, save_managed  # noqa: E402
+from src.core.agent_api.identity import atomic_write, service_identity_store  # noqa: E402
 from src.core.runtime import (  # noqa: E402
     AgentRunner,
     AlreadyRunningError,
+    ProcessLock,
     RunnerConfig,
     RuntimeStateStore,
     ServiceError,
@@ -61,7 +65,7 @@ from src.core.runtime import (  # noqa: E402
     is_pid_alive,
     run_diagnostics,
 )
-from src.core.winsys import is_elevated, is_link_free, is_protected_program, service_home  # noqa: E402
+from src.core.winsys import is_elevated, is_protected_program, service_home  # noqa: E402
 
 COMMANDS = ("enroll", "run", "service", "status", "doctor", "unenroll", "version")
 GRANT_ENV = "LABMANGO_AGENT_GRANT"
@@ -72,7 +76,10 @@ EXIT_GRANT = 2
 EXIT_PROOF = 3
 EXIT_CONFLICT = 4
 EXIT_UNREACHABLE = 5
-EXIT_ALREADY_ENROLLED = 6  # as the very agent that was asked for
+EXIT_ALREADY_ENROLLED = 6  # as the very agent that was asked for, and the backend accepts its key
+EXIT_APP_NOT_CONNECTED = 7  # the service is enrolled, the desktop app got no key: service connect-app
+
+CA_BUNDLE_FILE = "ca-bundle.pem"
 
 
 def _agent_version() -> str:
@@ -101,7 +108,9 @@ def _tls_verify(args: argparse.Namespace) -> bool | str:
 
 def _store(args: argparse.Namespace) -> IdentityStore:
     """The desktop app's store, or the one folder named by ``--home``."""
-    return IdentityStore(args.home or default_agent_home())
+    if args.home or os.environ.get("LABMANGO_AGENT_HOME"):
+        return IdentityStore(args.home or default_agent_home())
+    return DesktopIdentityStore(default_agent_home())
 
 
 def _is_windows() -> bool:
@@ -134,37 +143,61 @@ def _cli_logger() -> logging.Logger:
     return logger
 
 
-def _connect_desktop_app(service_store: IdentityStore, args: argparse.Namespace) -> bool:
+def _connect_desktop_app(service_store: IdentityStore) -> bool:
     """Give the desktop app a key of its own, registered by the service's key.
 
-    The app runs as whoever is signed in, so its key lies in the shared folder where every user of this computer can
-    read it. The backend refuses that key on the command routes. The service's key is never copied there.
+    The app runs as whoever is signed in, so every user of this computer can read its key; only administrators can
+    change it (``desktop_identity``). The backend refuses that key on the command routes. The service's key is never
+    copied, and nothing is written to or deleted from a folder that users can write.
     """
     identity, key = load_credentials(service_store)
     if identity is None or key is None:
         print("The service is not enrolled; run enroll as administrator.", file=sys.stderr)
         return False
-    shared = _store(args)
-    folders = (shared.directory, shared.directory / "keys", shared.directory / APP_KEY_FOLDER)
     try:
-        if not all(is_link_free(folder, below=shared.directory.parent.parent) for folder in folders):
-            raise OSError(f"{shared.directory} holds a link to another folder; remove it")
-        app_key = AgentKey.generate()
-        verify = identity.extra.get("tls_verify", True)
-        with AgentApiClient(identity.backend_url, identity=identity, key=key, verify=verify, timeout=10) as client:
-            client.set_app_key(app_key.public_key_b64url)
-        shared.clear()  # also an identity from an earlier enrollment
-        AppKeyStore(shared.directory / APP_KEY_FOLDER).save(identity.agent_uid, app_key)
-        shared.save(
-            replace(identity, key_storage="software", public_key_sha256=app_key.public_key_sha256, extra={"app": True})
-        )
-    except (errors.AgentApiError, OSError, ValueError) as error:
+        # One at a time: else the backend could keep the key of one run and this computer that of the other.
+        with ProcessLock(service_store.directory / "app-key.lock", mode="connect-app"):
+            app_key = AgentKey.generate()
+            verify = identity.extra.get("tls_verify", True)
+            ca_bundle = Path(verify).read_bytes().decode("latin-1") if isinstance(verify, str) else ""
+            with AgentApiClient(identity.backend_url, identity=identity, key=key, verify=verify, timeout=10) as client:
+                client.set_app_key(app_key.public_key_b64url)
+            save_managed(
+                replace(
+                    identity,
+                    key_storage="software",
+                    public_key_sha256=app_key.public_key_sha256,
+                    extra={"tls_verify": True if ca_bundle else verify},
+                ),
+                app_key,
+                ca_bundle=ca_bundle,
+            )
+    except (errors.AgentApiError, AlreadyRunningError, OSError, ValueError) as error:
         print(
             f"Warning: the desktop app is not connected: {error}. Run service connect-app as administrator later.",
             file=sys.stderr,
         )
         return False
     print("The desktop app has its own key.")
+    return True
+
+
+def _is_app_connected(service_store: IdentityStore) -> bool:
+    """Whether the app's identity is the service's agent and the backend does not refuse its key."""
+    service, managed = service_store.load(), load_managed()
+    if service is None or managed is None:
+        return False
+    identity, key = managed
+    if (identity.agent_uid, identity.backend_url) != (service.agent_uid, service.backend_url):
+        return False
+    verify = service.extra.get("tls_verify", True)
+    with AgentApiClient(identity.backend_url, identity=identity, key=key, verify=verify, timeout=10) as client:
+        try:
+            client.heartbeat(agent_version=_agent_version())
+        except errors.Unauthenticated:
+            return False
+        except errors.AgentApiError:
+            pass  # says nothing about the key
     return True
 
 
@@ -187,6 +220,18 @@ def cmd_enroll(args: argparse.Namespace) -> int:
         return EXIT_ERROR
     for_service = _manages_service(args)
     store = service_identity_store() if for_service else _store(args)
+    if not for_service and isinstance(store, DesktopIdentityStore) and store.is_managed:
+        print("An administrator enrolled this computer; run enroll as administrator.", file=sys.stderr)
+        return EXIT_ERROR
+    verify = stored_verify = _tls_verify(args)
+    bundle: Optional[bytes] = None
+    if for_service and isinstance(verify, str):
+        try:
+            bundle = Path(verify).read_bytes()
+        except OSError as error:
+            print(f"Cannot read the CA bundle (one PEM file): {error}", file=sys.stderr)
+            return EXIT_ERROR
+        stored_verify = str(store.directory / CA_BUNDLE_FILE)
     try:
         identity = enroll(
             store,
@@ -195,7 +240,9 @@ def cmd_enroll(args: argparse.Namespace) -> int:
             grant=grant,
             agent_version=_agent_version(),
             fingerprint="" if args.no_fingerprint else _fingerprint(),
-            verify=_tls_verify(args),
+            verify=verify,
+            extra={"tls_verify": stored_verify},
+            before_save=None if bundle is None else lambda: _save_ca_bundle(store, bundle),
             logger=_cli_logger(),
         )
     except ValueError as error:
@@ -203,7 +250,15 @@ def cmd_enroll(args: argparse.Namespace) -> int:
         return EXIT_ERROR
     except AlreadyEnrolled as error:
         print(f"Enrollment failed: {error.args[0]}", file=sys.stderr)
-        return EXIT_ALREADY_ENROLLED if error.code == "already_enrolled" else EXIT_CONFLICT
+        if error.code != "already_enrolled":
+            return EXIT_CONFLICT
+        current = store.load()
+        if bundle is not None and current is not None:  # the backend just answered with this bundle
+            _save_ca_bundle(store, bundle)
+            store.save(replace(current, extra={**current.extra, "tls_verify": stored_verify}))
+        if for_service and not _is_app_connected(store) and not _connect_desktop_app(store):
+            return EXIT_APP_NOT_CONNECTED
+        return EXIT_ALREADY_ENROLLED
     except errors.EnrollmentRejected as error:
         if error.code == "invalid_proof" or (not error.code and "proof" in str(error).lower()):
             print(f"Enrollment rejected (key proof invalid): {error}", file=sys.stderr)
@@ -225,29 +280,18 @@ def cmd_enroll(args: argparse.Namespace) -> int:
     finally:
         grant = None  # best effort: drop the grant reference
 
-    _save_tls(store, args, copy_bundle=for_service)
     print(f"Enrolled agent {identity.agent_uid} with backend {identity.backend_key} ({identity.key_storage} key).")
     if for_service:
-        _connect_desktop_app(store, args)
-    elif _is_windows() and not args.home:
+        return EXIT_OK if _connect_desktop_app(store) else EXIT_APP_NOT_CONNECTED
+    if _is_windows() and not args.home:
         print("Only the desktop app is enrolled. Run enroll as administrator to enroll the Windows service.")
     return EXIT_OK
 
 
-def _save_tls(store: IdentityStore, args: argparse.Namespace, *, copy_bundle: bool) -> None:
-    """Remember how to check the server's certificate. The service keeps its own copy of a CA bundle, because users
-    may be able to change or remove the original."""
-    identity = store.load()
-    if identity is None:
-        return
-    extra = dict(identity.extra)
-    verify = _tls_verify(args)
-    if copy_bundle and isinstance(verify, str):
-        bundle = store.directory / "ca-bundle.pem"
-        atomic_write(bundle, Path(verify).read_text(encoding="utf-8"))
-        verify = str(bundle)
-    extra["tls_verify"] = verify
-    store.save(replace(identity, extra=extra))
+def _save_ca_bundle(store: IdentityStore, bundle: bytes) -> None:
+    """The service keeps its own copy: users may be able to change or remove the original."""
+    store.directory.mkdir(parents=True, exist_ok=True)
+    atomic_write(store.directory / CA_BUNDLE_FILE, bundle)
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -304,7 +348,7 @@ def cmd_connect_app(args: argparse.Namespace) -> int:
     if not _manages_service(args):
         print("Run this as administrator on Windows, without --home.", file=sys.stderr)
         return EXIT_ERROR
-    return EXIT_OK if _connect_desktop_app(service_identity_store(), args) else EXIT_ERROR
+    return EXIT_OK if _connect_desktop_app(service_identity_store()) else EXIT_ERROR
 
 
 def _is_protected_install() -> bool:
@@ -461,10 +505,19 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 def cmd_unenroll(args: argparse.Namespace) -> int:
     store = _inspected_store(args)
+    is_service = _manages_service(args) and not isinstance(store, DesktopIdentityStore)
     identity = store.load()
     if identity is None:
         print("Not enrolled.")
         return EXIT_OK
+    if isinstance(store, DesktopIdentityStore):
+        if store.is_managed and not _manages_service(args):
+            print("An administrator enrolled this computer; run unenroll as administrator.", file=sys.stderr)
+            return EXIT_ERROR
+        if _manages_service(args) and not store.is_managed:
+            # An administrator deletes nothing in a folder where users can put links to other places.
+            print("Only the desktop app is enrolled; run unenroll as the user who enrolled it.", file=sys.stderr)
+            return EXIT_ERROR
     locked, lock_meta = inspect_lock(store.directory / "runner.lock")
     if locked:
         pid_note = f" (pid={lock_meta.pid})" if lock_meta else ""
@@ -479,11 +532,12 @@ def cmd_unenroll(args: argparse.Namespace) -> int:
         answer = input(f"Delete the local identity and key of agent {identity.agent_uid}? [y/N] ")
         if answer.strip().lower() not in ("y", "yes"):
             return EXIT_ERROR
-    store.clear()
-    shared = _store(args)
-    copy = shared.load() if shared.directory != store.directory else None
-    if copy is not None and copy.agent_uid == identity.agent_uid:
-        shared.clear()
+    if is_service:
+        store.clear()
+    if _manages_service(args):
+        clear_managed()
+    else:
+        store.clear()
     print(
         f"Removed local identity {identity.agent_uid}. Ask an operator to revoke or decommission it "
         "in Lab Mango; the backend still lists it until then."

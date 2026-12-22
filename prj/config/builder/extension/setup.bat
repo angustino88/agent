@@ -15,7 +15,7 @@ REM  Options:
 REM    --mode <mode>        Startup mode: desktop (default) | service | both
 REM    --service            Shorthand for --mode service
 REM    --start              Start the Windows service after install
-REM    --allow-custom-path  Accept a service outside Program Files (no user may write to its folder)
+REM    --allow-custom-path  Accept a folder outside Program Files (no user may write to it)
 REM    --quiet, --no-pause  Non-interactive mode (never pause on exit)
 REM    -h, --help           Show this usage text
 REM
@@ -39,6 +39,7 @@ set "ACTION=install"
 set "MODE=desktop"
 set "START_AFTER=0"
 set "SERVICE_ARGS="
+set "IS_PROTECTED=0"
 set "QUIET=0"
 set "EXIT_CODE=0"
 
@@ -154,6 +155,17 @@ if not exist "%EXEC_FILE%" (
     goto :finish
 )
 
+REM The app starts with the highest rights of whoever signs in, the service as SYSTEM: no user may change the program.
+call :check_folder "%ProgramFiles%"
+call :check_folder "%ProgramFiles(x86)%"
+call :check_folder "%ProgramW6432%"
+if "%IS_PROTECTED%"=="0" if "%SERVICE_ARGS%"=="" (
+    echo [ERROR] Refusing to set up a program outside Program Files, where users could replace it.
+    echo         Move it there, or pass --allow-custom-path if no user can write to its folder.
+    set "EXIT_CODE=1"
+    goto :finish
+)
+
 if /I "%MODE%"=="desktop" call :install_desktop
 if errorlevel 1 ( set "EXIT_CODE=1" & goto :finish )
 
@@ -228,6 +240,13 @@ goto :finish
 REM ============================================================================
 REM  SUBROUTINES
 REM ============================================================================
+:check_folder
+REM Sets IS_PROTECTED=1 when APP_ROOT lies below the given folder.
+if "%~1"=="" exit /b 0
+set "REST=!APP_ROOT:%~1\=!"
+if /I "%~1\!REST!"=="!APP_ROOT!" set "IS_PROTECTED=1"
+exit /b 0
+
 :install_desktop
 REM Next to the program, not in TEMP: nobody can change the task between writing and registering it.
 set "XML_FILE=%APP_ROOT%\%APP_NAME%_task_%RANDOM%_%RANDOM%.xml"

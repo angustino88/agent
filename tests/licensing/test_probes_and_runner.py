@@ -119,3 +119,14 @@ def test_report_clamps_duration_and_strips_control_chars():
     assert len(body["error"]["code"]) <= 64
     assert "\x00" not in body["error"]["code"] and "\n" not in body["error"]["code"]
     assert "\x07" not in body["error"]["message"] and "\r" not in body["error"]["message"]
+
+
+def test_a_program_needs_a_program_folder_a_file_does_not(tmp_path):
+    programs, data = tmp_path / "programs", tmp_path / "data"
+    policy = SafetyPolicy(
+        allowed_roots=(str(programs), str(data)), program_roots=(str(programs),), allow_configured_paths=True
+    )
+    planted = str(data / "evil.exe")
+    assert policy.check_path(planted) == planted
+    with pytest.raises(probes.ProbeRejected):
+        policy.check_path(planted, is_program=True)

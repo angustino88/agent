@@ -214,18 +214,27 @@ class CommandExecutor:
         with self._lock:
             return self._handle(raw)
 
+    def _is_ack_pending(self, command_id: str) -> bool:
+        checkpoint = self.load_checkpoint()
+        return checkpoint is not None and checkpoint.command_id == command_id and checkpoint.phase == Phase.ACKING
+
+    def _ignore_copy(self, command_id: str, rejection: CommandRejected) -> CommandOutcome:
+        """Not the envelope accepted before, only its ID: neither forget nor refuse the real one."""
+        self._log("warning", "[Commands] Ignored an unsigned copy of %s (%s).", command_id, rejection.reason)
+        return CommandOutcome(command_id, Phase.ACKING, rejection.reason)
+
     def _handle(self, raw: Any) -> CommandOutcome:
         command_id = str(raw.get("command_id", "")) if isinstance(raw, dict) else ""
         try:
             envelope = CommandEnvelope.parse(raw)
         except CommandRejected as rejection:
+            if self._is_ack_pending(command_id):
+                return self._ignore_copy(command_id, rejection)
             return self._reject(command_id, rejection, verified=False)
 
         entry = self._journal().get(envelope.command_id)
         checkpoint = self.load_checkpoint()
-        resuming_ack = (
-            checkpoint is not None and checkpoint.command_id == envelope.command_id and checkpoint.phase == Phase.ACKING
-        )
+        resuming_ack = self._is_ack_pending(envelope.command_id)
         if entry is not None and not resuming_ack:
             # Already handled: never run twice. Re-send a lost refusal so the backend can close the command.
             if entry.get("phase") == Phase.DONE and entry.get("status") == "rejected_by_agent":
@@ -242,6 +251,8 @@ class CommandExecutor:
             )
         except CommandRejected as rejection:
             if resuming_ack:
+                if rejection.reason in _UNSIGNED_REASONS:
+                    return self._ignore_copy(envelope.command_id, rejection)
                 self._clear_checkpoint(envelope.command_id)
             return self._reject(envelope.command_id, rejection, verified=rejection.reason not in _UNSIGNED_REASONS)
 

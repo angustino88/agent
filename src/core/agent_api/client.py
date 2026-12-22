@@ -291,6 +291,8 @@ class AgentApiClient:
             message = f"{method} {path}: unexpected redirect (not followed)"
         elif status >= 500:
             cls = errors.ServerError
+        elif code == errors.REPORTED_BY_SERVICE:
+            cls = errors.AgentApiError  # the key is fine, only this report is not wanted
         else:
             cls = _ERROR_BY_STATUS.get(status, errors.AgentApiError)
         return cls(

@@ -87,7 +87,7 @@ def test_lost_response_retry_reuses_the_journaled_key(store):
 def test_refuses_when_already_enrolled(store):
     _enroll(store, FakeSession().queue(200, INFO).queue(201, ENROLLED))
     with pytest.raises(AlreadyEnrolled):
-        _enroll(store, FakeSession().queue(200, INFO))
+        _enroll(store, FakeSession().queue(200, INFO).queue(200, {"data": {"status": "ok"}}))
 
 
 def test_rejected_grant_maps_to_enrollment_rejected(store):
