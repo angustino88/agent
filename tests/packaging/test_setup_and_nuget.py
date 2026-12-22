@@ -203,3 +203,9 @@ def test_build_config_excludes_tkinter_runtime_hook():
     excluded = set(BuildConfig.EXCLUDE)
     assert "tkinter" in excluded
     assert "_tkinter" in excluded
+
+
+def test_the_package_scripts_are_plain_ascii():
+    """Windows PowerShell reads a script without a byte order mark in the old code page, where a long dash ends a string."""
+    for script in (Path(__file__).resolve().parents[2] / "prj" / "config" / "nuget" / "tools").glob("*.ps1"):
+        assert script.read_bytes().isascii(), script.name

@@ -212,7 +212,7 @@ jobs:
           sudo /tmp/labmango-linux-test/install.sh install --mode none --prefix /opt/labmango-agent --quiet
           /usr/local/bin/labmango-agent version --json
           /usr/local/bin/labmango-agent --home /tmp/labmango-linux-home doctor --offline --json || true
-          sudo /opt/labmango-linux-test/install.sh uninstall --prefix /opt/labmango-agent --purge-state --quiet
+          sudo /tmp/labmango-linux-test/install.sh uninstall --prefix /opt/labmango-agent --purge-state --quiet
           test ! -d /opt/labmango-agent
 
       - name: Scrub private key & compute SHA256SUMS-linux-x64.txt

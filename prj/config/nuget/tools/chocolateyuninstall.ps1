@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 
 # ============================================================================
-# {{APP_DISPLAY_NAME}} — Chocolatey Uninstall Script
+# {{APP_DISPLAY_NAME}} - Chocolatey Uninstall Script
 #
 # Supported package parameters (--params "'/Key ...'"):
 #   /InstallPath:<dir>  Override detected install path

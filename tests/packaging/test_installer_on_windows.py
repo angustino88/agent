@@ -43,10 +43,10 @@ def run(tmp_path):
     for folder in (programs, data / "LabMangoCiTest" / "agent", tools):
         folder.mkdir(parents=True)
     for name in ("chocolateyinstall.ps1", "chocolateyuninstall.ps1"):
-        text = (TOOLS / name).read_text(encoding="utf-8-sig")
+        text = (TOOLS / name).read_text(encoding="utf-8")
         for token, value in TOKENS.items():
             text = text.replace("{{" + token + "}}", value)
-        (tools / name).write_text(text, encoding="utf-8-sig")
+        (tools / name).write_text(text, encoding="utf-8")  # as in the package: no byte order mark
     with zipfile.ZipFile(tools / "app.zip", "w") as archive:
         archive.write(Path(os.environ["SystemRoot"]) / "System32" / "whoami.exe", "LabMangoCiTest.exe")
 

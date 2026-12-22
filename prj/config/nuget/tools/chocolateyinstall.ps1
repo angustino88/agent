@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 
 # ============================================================================
-# {{APP_DISPLAY_NAME}} — Chocolatey Install / Upgrade Script (v{{VERSION}})
+# {{APP_DISPLAY_NAME}} - Chocolatey Install / Upgrade Script (v{{VERSION}})
 #
 # Supported package parameters (--params "'/Key:Value ...'"):
 #   /InstallPath:<dir>    Target directory (default: C:\Program Files\{{APP_NAME}})
@@ -193,7 +193,7 @@ if ($createStartMenuLink) {
     $shortcut.TargetPath = $exePath
     $shortcut.WorkingDirectory = $installPath
     $shortcut.WindowStyle = 1
-    $shortcut.Description = "$appDisplayName — Lab workstation management agent"
+    $shortcut.Description = "$appDisplayName - Lab workstation management agent"
     $shortcut.Save()
 }
 
@@ -204,7 +204,7 @@ if ($createDesktopLink) {
     $shortcut.TargetPath = $exePath
     $shortcut.WorkingDirectory = $installPath
     $shortcut.WindowStyle = 1
-    $shortcut.Description = "$appDisplayName — Lab workstation management agent"
+    $shortcut.Description = "$appDisplayName - Lab workstation management agent"
     $shortcut.Save()
 }
 
