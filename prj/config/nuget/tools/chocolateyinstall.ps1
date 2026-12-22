@@ -102,7 +102,11 @@ if (-not (Test-Path $zipPath)) {
 }
 
 if ($expectedSha256 -and ($expectedSha256 -notmatch '^\{\{')) {
-    $actualSha256 = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    # .NET, not Get-FileHash and Expand-Archive: those are missing when choco is started from PowerShell 7.
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [System.IO.File]::OpenRead($zipPath)
+    try { $actualSha256 = [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+    finally { $stream.Dispose() }
     if ($actualSha256 -ne $expectedSha256.ToLowerInvariant()) {
         throw "SHA-256 mismatch for $zipFileName! Expected=$expectedSha256 Actual=$actualSha256"
     }
@@ -135,7 +139,8 @@ $stageDir = Join-Path $Env:ProgramFiles "${appName}_stage_$([Guid]::NewGuid().To
 try {
     New-Item -Path $stageDir -ItemType Directory -Force | Out-Null
     Write-Host "Extracting $zipFileName..."
-    Expand-Archive -Path $zipPath -DestinationPath $stageDir -Force
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $stageDir)
 
     if ((Test-Path $installPath) -and -not $keepExisting) {
         # The default folder and the recorded one are ours, also when an earlier copy was interrupted.

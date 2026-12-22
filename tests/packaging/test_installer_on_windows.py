@@ -5,6 +5,7 @@ They write HKLM\\SOFTWARE\\LabMango\\Agent, so this runs only on a CI computer.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -49,6 +50,9 @@ def run(tmp_path):
         (tools / name).write_text(text, encoding="utf-8")  # as in the package: no byte order mark
     with zipfile.ZipFile(tools / "app.zip", "w") as archive:
         archive.write(Path(os.environ["SystemRoot"]) / "System32" / "whoami.exe", "LabMangoCiTest.exe")
+    digest = hashlib.sha256((tools / "app.zip").read_bytes()).hexdigest()
+    install = tools / "chocolateyinstall.ps1"
+    install.write_text(install.read_text(encoding="utf-8").replace("{{ZIP_SHA256}}", digest), encoding="utf-8")
 
     def execute(script: str, params: str = "") -> subprocess.CompletedProcess:
         wrapper = tmp_path / "run.ps1"
@@ -59,8 +63,7 @@ def run(tmp_path):
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(wrapper)],
             capture_output=True,
             text=True,
-            timeout=180,
-            env={name: value for name, value in os.environ.items() if name.upper() != "PSMODULEPATH"},
+            timeout=180,  # with the module path of PowerShell 7, which CI runs in, as an administrator may
         )
 
     key = r"HKLM\SOFTWARE\LabMangoCiTest"
