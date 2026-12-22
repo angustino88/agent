@@ -35,16 +35,6 @@ def is_elevated() -> bool:
         return False
 
 
-def is_protected_program(path: str | Path) -> bool:
-    """Whether ``path`` lies below Program Files, where by default only administrators can change files. A folder
-    made directly under ``C:\\`` is writable by every signed-in user."""
-    target = os.path.normcase(os.path.realpath(path))
-    roots = [os.environ.get(name) for name in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432")]
-    return any(
-        target.startswith(os.path.normcase(os.path.realpath(root)).rstrip("\\/") + os.sep) for root in roots if root
-    )
-
-
 def service_home(app_name: str = "LabMango") -> Path:
     """State folder of the Windows service: its identity, key, pinned command keys, checkpoints and logs.
 
@@ -56,4 +46,4 @@ def service_home(app_name: str = "LabMango") -> Path:
     return Path(system_directory()) / "config" / "systemprofile" / "AppData" / "Local" / app_name / "agent"
 
 
-__all__ = ["is_elevated", "is_protected_program", "service_home", "system_directory", "system_tool"]
+__all__ = ["is_elevated", "service_home", "system_directory", "system_tool"]

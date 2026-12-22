@@ -172,7 +172,7 @@ def test_build_nuget_end_to_end_packs_valid_opc_nupkg_with_sha256(tmp_path):
         assert "{{" not in uninstall_ps1
         assert r"HKLM:\SOFTWARE\$appName\Agent" in uninstall_ps1
         assert "Uninstall-BinFile" in uninstall_ps1
-        assert "uninstall --quiet" in uninstall_ps1
+        assert "setup.bat" not in uninstall_ps1  # nothing from the program folder is run
 
         # Validate VERIFICATION.txt contains real checksum & no template boilerplate
         verification = pkg.read("tools/VERIFICATION.txt").decode("utf-8")

@@ -141,6 +141,10 @@ jobs:
           if (Test-Path "C:\pacman\LabMango") { throw "The program folder was not removed." }
           if (Get-Service LabMangoAgent -ErrorAction SilentlyContinue) { throw "The service was not removed." }
 
+      - name: Copy the ZIP to the name the web app's setup page downloads
+        shell: pwsh
+        run: Copy-Item "prj\build\app\LabMango-${{ needs.verify.outputs.version }}.zip" "prj\build\app\labmango-agent-win-x64.zip"
+
       - name: Remove private key & compute SHA256SUMS-windows.txt
         if: always()
         shell: pwsh

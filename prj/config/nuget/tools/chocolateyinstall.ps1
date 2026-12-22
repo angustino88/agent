@@ -10,12 +10,10 @@ $ErrorActionPreference = 'Stop'
 #   /NoDesktopShortcut    Do not create a Public Desktop shortcut
 #   /NoStartMenuShortcut  Do not create a Start Menu shortcut
 #   /NoSetup              Skip running _internal\setup.bat
-#   /KeepExisting         Do not remove old files before extracting (not recommended)
 #   /EnrollUrl:<url>      Optional unattended enrollment server URL
 #   /AgentUid:<uuid>      Optional unattended enrollment agent UID
 #   /Grant:<eg_...>       Optional one-time grant (prefer $env:LABMANGO_AGENT_GRANT)
 #   /CaBundle:<path>      Optional custom CA bundle for enrollment
-#   /AllowCustomPath      Do not lock the folder for the service (you made sure no user can write to it)
 #   /Insecure             Allow http:// / skip TLS verification during enrollment
 # ============================================================================
 
@@ -38,9 +36,9 @@ if (-not $recorded -and ((Get-Service -Name $serviceName -ErrorAction SilentlyCo
 $system32 = [Environment]::GetFolderPath('System')
 
 # The program has no console of its own, so PowerShell would neither wait for it nor get its exit code from "&".
-function Invoke-Agent([string[]]$Arguments) {
+function Invoke-Agent([string[]]$Arguments, [string]$Program = $exePath) {
     $quoted = $Arguments | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }
-    $process = Start-Process -FilePath $exePath -ArgumentList $quoted -NoNewWindow -Wait -PassThru
+    $process = Start-Process -FilePath $Program -ArgumentList $quoted -NoNewWindow -Wait -PassThru
     return $process.ExitCode
 }
 
@@ -70,23 +68,20 @@ if (-not $matchedMode) {
 }
 $mode = $matchedMode
 
-# Any folder will do. The service runs its program as SYSTEM, so users may only read and start it there; outside
-# Program Files the folder is locked before the files arrive, and "service install" checks the folders above it.
+# Any folder on a local disk will do; the program itself makes it safe or says why it cannot (step 3).
+if ($installPath -notmatch '^[A-Za-z]:\\[^\\]') {
+    throw "/InstallPath '$installPath' is not a folder on a local disk. Give a full path such as C:\Tools\$appName."
+}
 $installPath = [System.IO.Path]::GetFullPath($installPath).TrimEnd('\')
-$protectedRoots = @($Env:ProgramFiles, ${Env:ProgramFiles(x86)}, $Env:ProgramW6432) | Where-Object { $_ }
-$isProtected = [bool]($protectedRoots | Where-Object {
-    $installPath.StartsWith($_.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
-})
-$hasService = $mode -in @('Service', 'Both')
-$isLockedHere = $hasService -and -not $isProtected -and -not [bool]$pp.AllowCustomPath
-$wasOurs = $recorded -and ($recorded.InstallPath -ieq $installPath)
+if ($recorded -and $recorded.InstallPath -and ($recorded.InstallPath -ine $installPath)) {
+    throw "$appDisplayName is already installed in $($recorded.InstallPath). Uninstall it before installing in $installPath."
+}
 
 # A service that is not enrolled yet waits for it, so starting it early does no harm.
 $startAfter          = [bool]$pp.Start -or $isDefaultMode
 $createDesktopLink   = -not [bool]$pp.NoDesktopShortcut
 $createStartMenuLink = -not [bool]$pp.NoStartMenuShortcut
 $skipSetup           = [bool]$pp.NoSetup
-$keepExisting        = [bool]$pp.KeepExisting
 
 $toolsDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $zipPath  = Join-Path $toolsDir $zipFileName
@@ -132,31 +127,28 @@ if ($runningProcs.Count -gt 0) {
 }
 
 # ------------------------------
-# 3. Stage extraction & swap cleanly
+# 3. Unpack in a protected place, protect the target, then copy
 # ------------------------------
-# Below Program Files, not in TEMP: nobody can change the files between extracting and copying.
-$stageDir = Join-Path $Env:ProgramFiles "${appName}_stage_$([Guid]::NewGuid().ToString('N').Substring(0,8))"
+# Below Program Files users can change nothing. The program there prepares the target folder: it creates it so that only
+# administrators can change it, before any file arrives and before anything in it is run.
+$stageDir = Join-Path $Env:ProgramFiles "${appName}_stage_$([Guid]::NewGuid().ToString('N'))"
 try {
-    New-Item -Path $stageDir -ItemType Directory -Force | Out-Null
+    New-Item -Path $stageDir -ItemType Directory | Out-Null
     Write-Host "Extracting $zipFileName..."
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $stageDir)
 
-    if ((Test-Path $installPath) -and -not $keepExisting) {
-        # The default folder and the recorded one are ours, also when an earlier copy was interrupted.
-        $isOurs = $wasOurs -or ($installPath -ieq (Join-Path $Env:ProgramFiles $appName)) -or (Test-Path $exePath)
-        if (-not $isOurs -and (Get-ChildItem -Path $installPath -Force | Select-Object -First 1)) {
-            throw "$installPath holds other files and no $appName.exe; choose an empty folder."
-        }
-        Write-Host "Replacing existing installation in $installPath (preserving %PROGRAMDATA%\$appName\agent)..." -ForegroundColor Yellow
-        # "rd" removes links in it without following them.
-        & (Join-Path $system32 'cmd.exe') /d /c rd /s /q "`"$installPath`""
-        if (Test-Path $installPath) { throw "$installPath could not be removed; close the programs that use it." }
+    $prepareRc = Invoke-Agent @('service', 'prepare-folder', $installPath) (Join-Path $stageDir "$appName.exe")
+    if ($prepareRc -ne 0) {
+        throw "$installPath cannot be used (exit code $prepareRc); the reason is above. Nothing was changed in it."
     }
-    New-Item -Path $installPath -ItemType Directory -Force | Out-Null
-    if ($isLockedHere) {
-        & (Join-Path $system32 'icacls.exe') $installPath /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "The rights on $installPath could not be set (icacls exit code $LASTEXITCODE)." }
+    # Recorded at once, so that uninstall and a second try find an install that stops later.
+    New-Item -Path $registryPath -Force | Out-Null
+    Set-ItemProperty -Path $registryPath -Name 'InstallPath' -Value $installPath
+
+    # An earlier version. Only its own files: step 3 refuses a folder that holds others.
+    foreach ($item in @(Get-ChildItem -Path $installPath -Force)) {
+        Remove-Item -LiteralPath $item.FullName -Recurse -Force
     }
     Copy-Item -Path (Join-Path $stageDir '*') -Destination $installPath -Recurse -Force
 } finally {
@@ -214,14 +206,6 @@ if ($createDesktopLink) {
 }
 
 # ------------------------------
-# Record path and mode for upgrades and uninstall, also of an install that stops in a later step
-# ------------------------------
-New-Item -Path $registryPath -Force | Out-Null
-Set-ItemProperty -Path $registryPath -Name 'InstallPath' -Value $installPath
-Set-ItemProperty -Path $registryPath -Name 'Mode' -Value $mode
-Set-ItemProperty -Path $registryPath -Name 'Version' -Value '{{VERSION}}'
-
-# ------------------------------
 # 6. Optional unattended enrollment (never logs or persists grant)
 # ------------------------------
 if ($pp.EnrollUrl -and $pp.AgentUid) {
@@ -262,7 +246,6 @@ if (-not $skipSetup -and ($mode -ine 'None') -and (Test-Path $setupBat)) {
     $shouldStart = $startAfter -or $serviceWasRunning
     $setupArgs = "install --mode $($mode.ToLowerInvariant()) --quiet"
     if ($shouldStart) { $setupArgs += ' --start' }
-    if ([bool]$pp.AllowCustomPath) { $setupArgs += ' --allow-custom-path' }
 
     Write-Host "Configuring host startup via setup.bat ($setupArgs)..." -ForegroundColor Cyan
     $proc = Start-Process -FilePath (Join-Path $system32 'cmd.exe') `
@@ -277,6 +260,10 @@ if (-not $skipSetup -and ($mode -ine 'None') -and (Test-Path $setupBat)) {
 } else {
     Write-Warning "setup.bat not found at $setupBat; skipping host startup setup."
 }
+
+# The mode of an install that worked; one that stopped earlier starts again with the same defaults.
+Set-ItemProperty -Path $registryPath -Name 'Mode' -Value $mode
+Set-ItemProperty -Path $registryPath -Name 'Version' -Value '{{VERSION}}'
 
 # ------------------------------
 # 8. Non-fatal post-install preflight summary

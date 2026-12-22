@@ -36,6 +36,7 @@ from src.core.agent_api import errors as agent_errors
 from src.core.agent_api.client import CAPABILITY_COMPUTING_PROFILE, CAPABILITY_STORAGE_QUOTAS
 from src.core.licensing import CheckResult, result_body
 from src.core.monitoring import DeviceObservationReporter
+from src.core.sequence import next_sequence
 from src.core.runtime import FailureTracker, RunnerLifecycleState, RuntimeStateStore
 from src.mvc.base_model import BaseModel
 from src.mvc.task_schedule import task
@@ -462,7 +463,7 @@ class BackendModel(BaseModel):
     def report_license_check(self, result: CheckResult) -> bool:
         """Persist one check run to the license outbox and deliver it; retried on the next call."""
         with self._lock:
-            sequence = max(self._last_license_sequence + 1, int(time.time() * 1000))
+            sequence = next_sequence(self._last_license_sequence, time.time())
             self._last_license_sequence = sequence
         body = result_body(result, sequence=sequence)
         encoded_len = len(json.dumps(body, separators=(",", ":")).encode("utf-8"))

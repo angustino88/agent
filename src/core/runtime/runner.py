@@ -57,6 +57,7 @@ from ..commands import (
 from ..commands import boot_time as os_boot_time
 from ..commands.actions import OsActions, default_os_actions
 from ..commands.envelope import MAX_CLOCK_SKEW_SECONDS
+from ..sequence import next_sequence
 from ..licensing import CheckResult, CheckStatus, SafetyPolicy, parse_checks, preset_executables, result_body, run_check
 from ..licensing.presets import preset_commands
 from ..licensing.checks import KEY_PATTERN
@@ -763,7 +764,7 @@ class AgentRunner:
         return executed, jittered_interval(self._config.license_interval_s, jitter_ratio=self._config.jitter_ratio)
 
     def _queue_license_report(self, result: CheckResult) -> None:
-        sequence = max(self._last_license_sequence + 1, int(self._clock() * 1000))
+        sequence = next_sequence(self._last_license_sequence, self._clock())
         self._last_license_sequence = sequence
         body = result_body(result, sequence=sequence)
         encoded_len = len(json.dumps(body, separators=(",", ":")).encode("utf-8"))

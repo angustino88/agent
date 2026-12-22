@@ -15,7 +15,6 @@ REM  Options:
 REM    --mode <mode>        Startup mode: both (default) | desktop | service
 REM    --service            Shorthand for --mode service
 REM    --start              Start the Windows service after install
-REM    --allow-custom-path  Do not lock the folder for the service (you made sure no user can write to it)
 REM    --quiet, --no-pause  Non-interactive mode (never pause on exit)
 REM    -h, --help           Show this usage text
 REM
@@ -38,7 +37,6 @@ set "SYS=%SystemRoot%\System32"
 set "ACTION=install"
 set "MODE=both"
 set "START_AFTER=0"
-set "SERVICE_ARGS="
 set "QUIET=0"
 set "EXIT_CODE=0"
 
@@ -88,11 +86,6 @@ if /I "%ARG%"=="--mode" (
 )
 if /I "%ARG%"=="--start" (
     set "START_AFTER=1"
-    shift
-    goto :parse_args
-)
-if /I "%ARG%"=="--allow-custom-path" (
-    set "SERVICE_ARGS= --allow-custom-path"
     shift
     goto :parse_args
 )
@@ -148,12 +141,20 @@ REM ============================================================================
 REM  INSTALL
 REM ============================================================================
 echo [INFO] Configuring %APP_DISPLAY_NAME% v%APP_VERSION% (action=install, mode=%MODE%)
-echo [INFO] Executable: %EXEC_FILE%
+echo [INFO] Executable: !EXEC_FILE!
 
 REM Inside a block, paths without quotes need !...!: the bracket in "Program Files (x86)" would end the block.
 if not exist "%EXEC_FILE%" (
     echo [ERROR] Executable not found: !EXEC_FILE!
     set "EXIT_CODE=1"
+    goto :finish
+)
+
+REM Administrators, and the service as SYSTEM, run this program: refuse a folder in which users could replace it.
+"%EXEC_FILE%" service check-folder
+if not "!errorlevel!"=="0" (
+    echo [ERROR] Nothing was set up.
+    set "EXIT_CODE=4"
     goto :finish
 )
 
@@ -169,12 +170,12 @@ if not errorlevel 1 (
     if errorlevel 1 goto :other_copy
 )
 
-if /I not "%MODE%"=="service" (
-    call :install_desktop
-    if errorlevel 1 ( set "EXIT_CODE=1" & goto :finish )
-)
 if /I not "%MODE%"=="desktop" (
     call :install_service
+    if errorlevel 1 ( set "EXIT_CODE=1" & goto :finish )
+)
+if /I not "%MODE%"=="service" (
+    call :install_desktop
     if errorlevel 1 ( set "EXIT_CODE=1" & goto :finish )
 )
 
@@ -352,11 +353,12 @@ exit /b 0
 :install_service
 echo [INFO] Installing Windows Service "%SERVICE_NAME%"...
 if "%START_AFTER%"=="1" (
-    "%EXEC_FILE%" service install --service-name "%SERVICE_NAME%" --start%SERVICE_ARGS%
+    "%EXEC_FILE%" service install --service-name "%SERVICE_NAME%" --start
 ) else (
-    "%EXEC_FILE%" service install --service-name "%SERVICE_NAME%"%SERVICE_ARGS%
+    "%EXEC_FILE%" service install --service-name "%SERVICE_NAME%"
 )
-if errorlevel 1 (
+REM Not "if errorlevel 1": a crashed program ends with a negative code.
+if not "!errorlevel!"=="0" (
     echo [ERROR] Windows Service installation failed.
     exit /b 1
 )

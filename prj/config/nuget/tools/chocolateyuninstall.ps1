@@ -4,7 +4,6 @@ $ErrorActionPreference = 'Stop'
 # {{APP_DISPLAY_NAME}} - Chocolatey Uninstall Script
 #
 # Supported package parameters (--params "'/Key ...'"):
-#   /InstallPath:<dir>  Override detected install path
 #   /PurgeState         Also delete machine identity & outbox under %PROGRAMDATA%\{{APP_NAME}}\agent
 # ============================================================================
 
@@ -26,9 +25,7 @@ function Invoke-Quietly([string]$Command) {
 }
 
 $pp = Get-PackageParameters
-$installPath = if ($pp.InstallPath) {
-    $pp.InstallPath.Trim().TrimEnd('\')
-} elseif ($recorded -and $recorded.InstallPath) {
+$installPath = if ($recorded -and $recorded.InstallPath) {
     [string]$recorded.InstallPath
 } else {
     Join-Path $Env:ProgramFiles $appName
@@ -56,25 +53,15 @@ if ($procs.Count -gt 0) {
 }
 
 # ------------------------------
-# 2. Remove scheduled task, registry startup & Windows Service via setup.bat
+# 2. Remove the Windows service, the scheduled task and the startup entries
 # ------------------------------
-$setupBat = Join-Path $installPath '_internal\setup.bat'
-if ($isInstalledHere -and (Test-Path $setupBat)) {
-    Write-Host "Removing host startup configuration via setup.bat..." -ForegroundColor Cyan
-    $proc = Start-Process -FilePath (Join-Path $system32 'cmd.exe') `
-        -ArgumentList "/c `"`"$setupBat`" uninstall --quiet`"" `
-        -WorkingDirectory $installPath `
-        -NoNewWindow -Wait -PassThru
-    if ($proc.ExitCode -ne 0) {
-        Write-Warning "setup.bat uninstall exited with code $($proc.ExitCode); continuing cleanup."
-    }
-} else {
-    # Fallback cleanup if install dir was already partially removed
-    if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
-        Invoke-Quietly "sc.exe delete $serviceName"
-    }
-    Invoke-Quietly "schtasks.exe /delete /tn $appName /f"
-    Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name $appName -ErrorAction SilentlyContinue
+# With Windows' own tools: nothing in the program folder is needed, so nothing in it is run.
+if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
+    Invoke-Quietly "sc.exe delete $serviceName"
+}
+Invoke-Quietly "schtasks.exe /delete /tn $appName /f"
+foreach ($hive in 'HKLM', 'HKCU') {
+    Remove-ItemProperty -Path "${hive}:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name $appName -ErrorAction SilentlyContinue
 }
 
 # ------------------------------
@@ -117,11 +104,19 @@ if ($machinePath) {
 # ------------------------------
 # 5. Remove installed binaries & the recorded path
 # ------------------------------
-if ((Test-Path $installPath) -and -not $isInstalledHere) {
-    Write-Warning "$installPath holds no $appName.exe; not removed. Remove it by hand if it belongs to $appDisplayName."
-} elseif (Test-Path $installPath) {
-    Write-Host "Removing install directory: $installPath" -ForegroundColor Yellow
-    Remove-Item -Path $installPath -Recurse -Force
+# Only the program's own files, and the folder if nothing else is in it.
+if (Test-Path $installPath) {
+    Write-Host "Removing the program from $installPath" -ForegroundColor Yellow
+    if ($isInstalledHere -or $recorded) {
+        Get-ChildItem -Path $installPath -Force |
+            Where-Object { $_.Name -ieq "$appName.exe" -or $_.Name -ieq '_internal' -or $_.Name -ilike "$appName.bak*" } |
+            ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
+    }
+    if (Get-ChildItem -Path $installPath -Force | Select-Object -First 1) {
+        Write-Warning "$installPath holds other files; it was not removed."
+    } else {
+        Remove-Item -LiteralPath $installPath -Force
+    }
 }
 
 if (Test-Path $registryPath) {

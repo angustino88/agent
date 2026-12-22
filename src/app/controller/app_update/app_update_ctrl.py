@@ -1,6 +1,7 @@
 import contextlib
 import logging
 import os
+import tempfile
 import subprocess
 import sys
 from dataclasses import replace
@@ -307,7 +308,7 @@ class AppUpdateCtrl(BaseController):
         if not self._app_config.APP_UPDATE_ENABLED:
             self._console_emit("App updates are disabled.", "warning")
             return
-        if self._is_service_installed():
+        if self._is_managed():
             self._console_emit("An administrator installs updates on this computer.", "warning")
             return
         if self._auto_applying:
@@ -428,11 +429,16 @@ class AppUpdateCtrl(BaseController):
         """Alias for UI: cancel during download/install phases."""
         self.cancel_download_install()
 
-    @staticmethod
-    def _is_service_installed() -> bool:
-        """The Windows service runs from the same folder, which only administrators can change (program_folder)."""
+    def _is_managed(self) -> bool:
+        """Whether an administrator installs new versions: the program folder is protected (program_folder), or the
+        Windows service, which this app cannot restart, runs from it."""
         if os.name != "nt":
             return False
+        try:
+            with tempfile.TemporaryFile(dir=self._app_config.ROOT_DIR):
+                pass
+        except OSError:
+            return True
         try:
             return get_service_backend(agent_home=service_home()).status().installed
         except ServiceError:
@@ -443,7 +449,7 @@ class AppUpdateCtrl(BaseController):
     def auto_update(self):
         if not self._app_config.APP_UPDATE_ENABLED or self._app_config.IS_DEVELOPMENT:
             return
-        if self._auto_busy or self._auto_applying or self._is_service_installed():
+        if self._auto_busy or self._auto_applying or self._is_managed():
             return
         if (self._update_thread and self._update_thread.isRunning()) or (
             self._update_run_thread and self._update_run_thread.isRunning()

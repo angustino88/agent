@@ -27,10 +27,10 @@ from ..agent_api import errors
 from ..agent_api.client import AgentApiClient
 from ..agent_api.identity import atomic_write
 from ..agent_api.models import MonitoringPolicy, ObservationAck
+from ..sequence import next_sequence
 from .devices import ObservedDevice
 
 _MAX_SEQUENCE = 9007199254740991
-_MAX_SEQUENCE_LEAD_MS = 5 * 60 * 1000
 
 
 class DeviceObservationReporter:
@@ -118,10 +118,7 @@ class DeviceObservationReporter:
             if not force and not self._due(fingerprint, policy):
                 return None
 
-            now_ms, last = int(self._clock() * 1000), int(self._state.get("sequence", 0))
-            if last > now_ms + _MAX_SEQUENCE_LEAD_MS:
-                last = 0  # stored while this computer's clock was ahead; the backend refuses such numbers
-            sequence = min(_MAX_SEQUENCE, max(last + 1, now_ms))
+            sequence = min(_MAX_SEQUENCE, next_sequence(int(self._state.get("sequence", 0)), self._clock()))
             body = {
                 "generation_key": policy.generation_key,
                 "collector_key": self._collector_key,
