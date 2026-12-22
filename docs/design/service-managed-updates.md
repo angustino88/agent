@@ -74,7 +74,7 @@ It is a different key from the one that signs remote commands.
 
 ## 5. Installing
 
-`C:\Program Files\LabMango` stands for the installed folder, wherever it is (for example `C:\pacman\LabMango`). The
+`C:\Program Files\LabMango` stands for the installed folder, wherever it is (for example `D:\Tools\LabMango`). The
 folders lie next to each other on the same disk, so a swap is two renames and not a copy of many files:
 
 ```
@@ -153,7 +153,7 @@ remote commands is reused. The web app already shows each agent's version, which
 | A user swaps files between check and install | The folders are writable only for SYSTEM and administrators, from creation on. |
 | A ZIP with paths outside its folder, or a huge ZIP | Paths are refused before unpacking; limits on size and number of files. |
 | The release key is stolen | **The remaining big risk.** The attacker still needs the gateway or the network. Keep the key out of git, sign only in the release workflow, plan its rotation. |
-| Program folder outside `Program Files`, such as `C:\pacman\LabMango` | The package has locked it already (`src/core/program_folder.py`); the update folder beside it gets the same rights. |
+| Program folder outside `Program Files`, such as `D:\Tools\LabMango` | The package has locked it already (`src/core/program_folder.py`); the update folder beside it gets the same rights. |
 
 ## 9. Tests
 

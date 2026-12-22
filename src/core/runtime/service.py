@@ -287,6 +287,9 @@ def format_windows_binpath(argv: Sequence[str]) -> str:
     return " ".join(_quote_windows_arg(part) for part in argv)
 
 
+_ALREADY_RUNNING = 1056
+
+
 class WindowsServiceBackend:
     platform = "windows"
 
@@ -354,11 +357,13 @@ class WindowsServiceBackend:
             "restart/5000/restart/15000/restart/60000",
         )
         if start:
-            self._check(self._sc("start", self.service_name), "start")
+            self.start()
         return self.status()
 
     def start(self) -> ServiceStatus:
-        self._check(self._sc("start", self.service_name), "start")
+        result = self._sc("start", self.service_name)
+        if result.returncode != _ALREADY_RUNNING:
+            self._check(result, "start")
         return self.status()
 
     def stop(self) -> ServiceStatus:

@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from prj.config.builder.extension.setup_file_generator import generate_setup_file
-from src.core.program_folder import ADMINISTRATORS, _security
+from src.core.program_folder import ADMINISTRATORS, _open, _security
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / "prj" / "config" / "nuget" / "tools"
@@ -186,7 +186,9 @@ def test_the_default_install_in_a_shared_folder_upgrade_and_uninstall(run, base)
     installed = ok(execute(INSTALL, f"{LINKS}; Mode='Both'; InstallPath='{custom}'"))
     assert f"cannot rename or delete {base} itself" in installed, installed
     assert is_service()
-    assert {_security(path)[0] for path in (custom, *custom.rglob("*"))} == {ADMINISTRATORS}
+    for path in (custom, *custom.rglob("*")):
+        with _open(path) as handle:
+            assert _security(path, handle)[0] == ADMINISTRATORS
     assert execute_quietly("schtasks", "/query", "/tn", APP).returncode == 0
     (custom / "_internal" / "old.dll").write_text("old", encoding="utf-8")
     upgraded = execute(INSTALL, LINKS)  # finds path and mode; the start of the stand-in service fails
@@ -219,7 +221,7 @@ def test_folders_with_other_files_are_not_touched(run, base, content):
 
 def test_tools_added_to_the_program_folder_later_survive(run, base):
     execute, _, _ = run
-    shared = base / "pacman"
+    shared = base / "Central"
     ok(execute(INSTALL, f"{QUIET}; InstallPath='{shared}'"))
     (shared / "OtherTool").mkdir()
     assert "cannot be used" in refused(execute(INSTALL, LINKS))
@@ -231,6 +233,32 @@ def test_tools_added_to_the_program_folder_later_survive(run, base):
 def test_paths_that_are_no_folder_are_refused(run, path):
     execute, _, _ = run
     assert "not a folder on a local disk" in refused(execute(INSTALL, f"{QUIET}; InstallPath='{path}'"))
+
+
+def test_a_refused_upgrade_starts_the_installed_service_again(run, base):
+    execute, _, _ = run
+    own = base / "Central"
+    ok(execute(INSTALL, f"{LINKS}; Mode='Service'; InstallPath='{own}'"))
+    (own / "OtherTool").mkdir()
+    assert "starting its service again" in refused(execute(INSTALL, LINKS))
+    assert (own / f"{APP}.exe").is_file()
+
+
+def test_the_program_stays_while_windows_still_has_the_service(run):
+    import win32service
+
+    execute, target, _ = run
+    ok(execute(INSTALL, f"{LINKS}; Mode='Service'"))
+    manager = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_CONNECT)
+    held = win32service.OpenService(manager, SERVICE, win32service.SERVICE_QUERY_STATUS)  # as services.msc does
+    try:
+        assert "did not remove the service" in refused(execute(UNINSTALL))
+        assert (target / f"{APP}.exe").is_file()
+    finally:
+        win32service.CloseServiceHandle(held)
+        win32service.CloseServiceHandle(manager)
+    ok(execute(UNINSTALL))
+    assert not target.exists()
 
 
 def test_purge_does_not_follow_links(run, base):

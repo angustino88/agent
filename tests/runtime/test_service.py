@@ -143,3 +143,11 @@ def test_get_service_backend_selects_platform(tmp_path):
     assert isinstance(get_service_backend(agent_home=tmp_path, platform_name="win32"), WindowsServiceBackend)
     assert isinstance(get_service_backend(agent_home=tmp_path, platform_name="linux"), SystemdServiceBackend)
     assert isinstance(get_service_backend(agent_home=tmp_path, platform_name="darwin"), LaunchdServiceBackend)
+
+
+def test_starting_a_windows_service_that_runs_already_is_no_error(tmp_path):
+    def fake_cmd(argv):
+        return CommandResult(1056 if argv[1] == "start" else 0, stdout="STATE : 4 RUNNING")
+
+    backend = WindowsServiceBackend(agent_home=tmp_path, cmd_runner=fake_cmd, exec_argv=["LabMango.exe"])
+    assert backend.install(start=True).running and backend.start().running

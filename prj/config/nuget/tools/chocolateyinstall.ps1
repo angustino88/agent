@@ -30,7 +30,7 @@ $registryPath = "HKLM:\SOFTWARE\$appName\Agent"
 $recorded = Get-ItemProperty -Path $registryPath -ErrorAction SilentlyContinue
 $runKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
 if (-not $recorded -and ((Get-Service -Name $serviceName -ErrorAction SilentlyContinue) -or (Get-ItemProperty -Path $runKey -ErrorAction SilentlyContinue).$appName)) {
-    throw "An earlier version of $appDisplayName is set up on this computer. Uninstall it first: run '_internal\setup.bat uninstall' in its folder as administrator."
+    throw "An earlier version of $appDisplayName is set up on this computer. Remove it first; see 'Remove a version without a record' in the package's ReadMe.md."
 }
 
 $system32 = [Environment]::GetFolderPath('System')
@@ -109,28 +109,14 @@ if ($expectedSha256 -and ($expectedSha256 -notmatch '^\{\{')) {
 }
 
 # ------------------------------
-# 2. Belt-and-suspenders: stop running service/process before replacing binaries
-# ------------------------------
-$svc = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
-# "choco upgrade" has already stopped the service (chocolateybeforemodify.ps1), so its start type counts too.
-$serviceWasRunning = ($svc -and ($svc.Status -eq 'Running' -or $svc.StartType -eq 'Automatic'))
-if ($svc -and $svc.Status -ne 'Stopped') {
-    Write-Host "Stopping running service '$serviceName' before file extraction..." -ForegroundColor Yellow
-    Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue
-    try { $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(15)) } catch { }
-}
-$runningProcs = @(Get-Process -Name $appName -ErrorAction SilentlyContinue)
-if ($runningProcs.Count -gt 0) {
-    Write-Host "Stopping running '$appName' process(es)..." -ForegroundColor Yellow
-    $runningProcs | Stop-Process -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Milliseconds 500
-}
-
-# ------------------------------
-# 3. Unpack in a protected place, protect the target, then copy
+# 2. Unpack in a protected place and protect the target
 # ------------------------------
 # Below Program Files users can change nothing. The program there prepares the target folder: it creates it so that only
 # administrators can change it, before any file arrives and before anything in it is run.
+$svc = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+# "choco upgrade" has already stopped the service (chocolateybeforemodify.ps1), so its start type counts too.
+$serviceWasRunning = ($svc -and ($svc.Status -eq 'Running' -or $svc.StartType -eq 'Automatic'))
+$isReplacing = $false
 $stageDir = Join-Path $Env:ProgramFiles "${appName}_stage_$([Guid]::NewGuid().ToString('N'))"
 try {
     New-Item -Path $stageDir -ItemType Directory | Out-Null
@@ -146,21 +132,42 @@ try {
     New-Item -Path $registryPath -Force | Out-Null
     Set-ItemProperty -Path $registryPath -Name 'InstallPath' -Value $installPath
 
-    # An earlier version. Only its own files: step 3 refuses a folder that holds others.
-    foreach ($item in @(Get-ChildItem -Path $installPath -Force)) {
+    # ------------------------------
+    # 3. Stop the running program and replace its files
+    # ------------------------------
+    if ($svc -and $svc.Status -ne 'Stopped') {
+        Write-Host "Stopping running service '$serviceName'..." -ForegroundColor Yellow
+        Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue
+        try { $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(15)) } catch { }
+    }
+    $isReplacing = $true
+    $runningProcs = @(Get-Process -Name $appName -ErrorAction SilentlyContinue)
+    if ($runningProcs.Count -gt 0) {
+        Write-Host "Stopping running '$appName' process(es)..." -ForegroundColor Yellow
+        $runningProcs | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 500
+    }
+    # An earlier version. Only its own files: step 2 refuses a folder that holds others.
+    foreach ($item in @(Get-ChildItem -LiteralPath $installPath -Force)) {
         Remove-Item -LiteralPath $item.FullName -Recurse -Force
     }
     Copy-Item -Path (Join-Path $stageDir '*') -Destination $installPath -Recurse -Force
     # Windows makes the person who installs the owner, and an owner can always change the rights.
     & (Join-Path $system32 'icacls.exe') $installPath /setowner '*S-1-5-32-544' /T /Q | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "The owner of the files in $installPath could not be set." }
+} catch {
+    if ($serviceWasRunning -and -not $isReplacing) {
+        Write-Host "The installed version stays; starting its service again." -ForegroundColor Yellow
+        Start-Service -Name $serviceName -ErrorAction SilentlyContinue
+    }
+    throw
 } finally {
-    if (Test-Path $stageDir) {
-        Remove-Item -Path $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $stageDir) {
+        Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
-if (-not (Test-Path $exePath)) {
+if (-not (Test-Path -LiteralPath $exePath)) {
     throw "Installation incomplete: executable not found at $exePath"
 }
 

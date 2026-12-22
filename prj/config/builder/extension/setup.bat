@@ -242,7 +242,7 @@ REM  SUBROUTINES
 REM ============================================================================
 :other_copy
 echo [ERROR] %APP_DISPLAY_NAME% is already set up from another folder. Uninstall it first:
-echo         run "_internal\setup.bat uninstall" in that folder, or uninstall its package.
+echo         uninstall its package, or see "Remove a version without a record" in the ReadMe.md of the package.
 set "EXIT_CODE=3"
 goto :finish
 
@@ -332,7 +332,7 @@ del /f /q "%XML_FILE%" >nul 2>&1
 
 if !TASK_RC! neq 0 (
     echo [ERROR] schtasks /create failed with exit code !TASK_RC!.
-    exit /b !TASK_RC!
+    exit /b 1
 )
 
 echo [INFO] Registering machine-wide HKLM Run startup entry...

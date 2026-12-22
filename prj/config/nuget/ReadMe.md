@@ -40,20 +40,31 @@ The install warns when the service is enrolled but the desktop app got no key; r
 as administrator then.
 
 ### Custom install path, both tray + service, no desktop shortcut
-Any folder of its own on a local disk works. The install creates it so that users can start the program but not change
+Any folder of its own on a local disk works, for example `D:\Tools\LabMango`, or `C:\pacman\LabMango` for a central tool
+folder of that name. Without `/InstallPath` it is `C:\Program Files\LabMango`. The install creates it so that users can start the program but not change
 it, in every mode. See `docs/build-deployment-guide.md`, 10.1, for the folders above it and for what is refused. To move
 LabMango to another folder, uninstall it first.
 ```powershell
 choco install labmango -y `
-  --params "'/InstallPath:C:\pacman\LabMango /NoDesktopShortcut'"
+  --params "'/InstallPath:D:\Tools\LabMango /NoDesktopShortcut'"
 ```
 
 ### In-place upgrade (preserves enrollment, outbox, install path, and mode)
 ```powershell
 choco upgrade labmango -y
 ```
-Versions that kept `install_manifest.json` in ProgramData are not upgraded: uninstall them first with `/PurgeState`, then install and enroll
-the computer with a new grant from the web app. The install stops if it finds such a version.
+Versions that kept `install_manifest.json` in ProgramData are not upgraded. The install stops if it finds one. Remove it
+as below, then install and enroll the computer with a new grant from the web app.
+
+### Remove a version without a record
+Run nothing from its folder: users may have been able to change it. As administrator, with Windows' own tools:
+```powershell
+sc.exe stop LabMangoAgent; sc.exe delete LabMangoAgent
+taskkill.exe /IM LabMango.exe /F
+schtasks.exe /delete /tn LabMango /f
+reg.exe delete HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run /v LabMango /f
+```
+Then delete its folder. A message that one of them does not exist is fine.
 
 ### Uninstall
 ```powershell

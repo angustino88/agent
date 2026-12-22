@@ -1,6 +1,6 @@
 """Sequence numbers of reports: the time in milliseconds, so they keep increasing without any stored state."""
 
-_MAX_LEAD_MS = 5 * 60 * 1000  # the backend refuses numbers more than ten minutes ahead of its time
+_MAX_LEAD_MS = 9 * 60 * 1000  # the backend refuses numbers more than ten minutes ahead of its time
 
 
 def next_sequence(last: int, now: float) -> int:

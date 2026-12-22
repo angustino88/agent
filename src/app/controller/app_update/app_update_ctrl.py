@@ -13,8 +13,9 @@ from src.app.controller.app_update.app_update_thread import UpdateCheckThread, U
 from src.app.model.config.task_schedule_config import TaskScheduleConfig
 from src.app.model.update_checker import PackageUpdate
 from src.app.view.ui_dispatch import UiDispatcher
+from src.core.program_folder import ProgramFolderError, check_program_folder
 from src.core.runtime import ServiceError, get_service_backend
-from src.core.winsys import service_home
+from src.core.winsys import is_elevated, service_home
 from src.mvc.base_controller import BaseController
 from src.mvc.slot_guard import slot_guard
 from src.mvc.task_schedule import task
@@ -434,6 +435,10 @@ class AppUpdateCtrl(BaseController):
         Windows service, which this app cannot restart, runs from it."""
         if os.name != "nt":
             return False
+        if is_elevated():  # may write everywhere, so ask whether users may not
+            with contextlib.suppress(ProgramFolderError, OSError):
+                check_program_folder(self._app_config.ROOT_DIR)
+                return True
         try:
             with tempfile.TemporaryFile(dir=self._app_config.ROOT_DIR):
                 pass
