@@ -322,6 +322,7 @@ def _administrator_accounts() -> set[str]:
 def _security(path: Path, handle: Any) -> tuple[str, list[Ace]]:
     """Owner and entries of what ``handle`` holds, which must be ``path`` itself."""
     import win32file  # type: ignore[import-not-found]
+    import win32timezone  # type: ignore[import-not-found]  # noqa: F401  win32file loads it; named here for the build
 
     try:
         if win32file.GetFileInformationByHandle(handle)[0] & 0x400:  # any reparse point: symlink, junction
