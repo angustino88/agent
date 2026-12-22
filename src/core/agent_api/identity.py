@@ -126,6 +126,10 @@ class FileKeyStore:
             _restrict_windows_acl(self._dir, include_user=not self._for_service)  # first: the file inherits it
         key_path = self._path(agent_uid)
         atomic_write(key_path, b64url(key.private_bytes), private=True)
+        if os.name == "nt" and self._for_service:
+            # An owner can always change the rights, and the owner is whoever enrolled.
+            _icacls(str(self._dir), "/setowner", "*S-1-5-32-544", "/T")
+            _icacls(str(self._dir), "/remove", "*S-1-3-4", "/T")  # OWNER RIGHTS
 
     def delete(self, agent_uid: str) -> None:
         try:
@@ -146,7 +150,6 @@ class AppKeyStore(FileKeyStore):
 def _restrict_windows_acl(folder: Path, *, include_user: bool) -> None:
     """Best-effort Windows ACL tightening of a key folder: SYSTEM, Administrators, and maybe the current user."""
     import getpass
-    import subprocess
 
     grants = ["*S-1-5-18:(OI)(CI)(F)", "*S-1-5-32-544:(OI)(CI)(F)"]  # SYSTEM, BUILTIN\Administrators
     try:
@@ -155,11 +158,14 @@ def _restrict_windows_acl(folder: Path, *, include_user: bool) -> None:
             grants.append(f"{user}:(OI)(CI)(F)")
     except Exception:
         pass
-    cmd = [system_tool("icacls.exe"), str(folder), "/inheritance:r"]
-    for grant in grants:
-        cmd.extend(["/grant:r", grant])
+    _icacls(str(folder), "/inheritance:r", *(part for grant in grants for part in ("/grant:r", grant)))
+
+
+def _icacls(*arguments: str) -> None:
+    import subprocess
+
     try:
-        subprocess.run(cmd, capture_output=True, timeout=10, check=False)
+        subprocess.run([system_tool("icacls.exe"), *arguments], capture_output=True, timeout=10, check=False)
     except OSError:
         pass
 

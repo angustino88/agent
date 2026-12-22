@@ -19,6 +19,12 @@ $registryPath = "HKLM:\SOFTWARE\$appName\Agent"
 $recorded = Get-ItemProperty -Path $registryPath -ErrorAction SilentlyContinue
 $system32 = [Environment]::GetFolderPath('System')
 
+# A Windows tool that may have nothing to do. Through cmd, because in Windows PowerShell with 'Stop' a native program
+# that writes to a redirected stderr ends the script.
+function Invoke-Quietly([string]$Command) {
+    & (Join-Path $system32 'cmd.exe') /d /c "$system32\$Command >nul 2>&1"
+}
+
 $pp = Get-PackageParameters
 $installPath = if ($pp.InstallPath) {
     $pp.InstallPath.Trim().TrimEnd('\')
@@ -65,9 +71,9 @@ if ($isInstalledHere -and (Test-Path $setupBat)) {
 } else {
     # Fallback cleanup if install dir was already partially removed
     if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
-        & (Join-Path $system32 'sc.exe') delete $serviceName | Out-Null
+        Invoke-Quietly "sc.exe delete $serviceName"
     }
-    & (Join-Path $system32 'schtasks.exe') /delete /tn $appName /f 2>$null | Out-Null
+    Invoke-Quietly "schtasks.exe /delete /tn $appName /f"
 }
 
 # ------------------------------
