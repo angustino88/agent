@@ -250,8 +250,9 @@ REM Not in TEMP or next to the program: users could change the task between writ
 set "XML_FILE=%SystemRoot%\%APP_NAME%_task_%RANDOM%_%RANDOM%.xml"
 echo [INFO] Writing Task Scheduler definition to temporary XML...
 
+REM No encoding in the first line: schtasks converts the file itself and then refuses one that names UTF-8.
 (
-echo ^<?xml version="1.0" encoding="UTF-8"?^>
+echo ^<?xml version="1.0"?^>
 echo ^<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"^>
 echo   ^<RegistrationInfo^>
 echo     ^<Description^>%APP_DISPLAY_NAME% desktop agent auto-start and hourly watchdog^</Description^>

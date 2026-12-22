@@ -181,3 +181,26 @@ def test_setup_runs_in_any_folder_but_not_beside_another_copy(tmp_path):
             assert (done.returncode == 3) is is_other
     finally:
         subprocess.run(["reg", "delete", *run_key, "/f"], capture_output=True)
+
+
+def test_setup_registers_and_removes_the_start_of_the_desktop_app(tmp_path):
+    app = tmp_path / "Lab Mango (x86)" / "LabMangoCiTest"
+    generate_setup_file("LabMangoCiTest", app / "_internal", service_name="LabMangoCiTestAgent")
+    (app / "LabMangoCiTest.exe").write_bytes((Path(os.environ["SystemRoot"]) / "System32" / "whoami.exe").read_bytes())
+
+    def execute(*command: str) -> subprocess.CompletedProcess:
+        return subprocess.run(command, capture_output=True, text=True, timeout=60)
+
+    query = ("schtasks", "/query", "/tn", "LabMangoCiTest", "/xml")
+    setup = str(app / "_internal" / "setup.bat")
+    try:
+        for _ in range(2):  # a second run finds this same copy and repeats
+            done = execute(setup, "install", "--mode", "desktop", "--quiet")
+            assert done.returncode == 0, done.stdout + done.stderr
+        task = execute(*query).stdout
+        assert str(app / "LabMangoCiTest.exe") in task
+        assert "HighestAvailable" not in task
+    finally:
+        removed = execute(setup, "uninstall", "--quiet")
+    assert removed.returncode == 0, removed.stdout + removed.stderr
+    assert execute(*query).returncode != 0
