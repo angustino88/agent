@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
@@ -66,6 +67,8 @@ def test_users_cannot_write_to_the_service_folder_or_above_it():
         capture_output=True,
         text=True,
         timeout=120,
+        # PowerShell 7 (the CI shell) leaves its own module path here, which Windows PowerShell cannot load from.
+        env={name: value for name, value in os.environ.items() if name.upper() != "PSMODULEPATH"},
     )
     assert done.returncode == 0 and not done.stderr.strip(), done.stderr
     assert done.stdout.strip() == ""

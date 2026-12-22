@@ -142,9 +142,10 @@ check of its own, but runs nothing unless every check passes:
    same idempotency key. If the backend refuses the report for good, the result is dropped and the command is
    reported as `failed` (`result_refused`).
 
-Not yet run on real Windows: the session calls (`logoff`, `lock`, the warning), the service restart and the
-`cmd` / PowerShell launch of `run_command` (quoting, OEM code page) are covered by tests with fakes only. The
-process runner itself (timeout, tree kill, bounded output) is tested with real processes on Linux.
+Checked on real Windows by CI (`tests/commands/test_on_windows.py`): `cmd` and PowerShell quoting, Unicode, exit
+codes, timeout with tree kill, background programs, and that users cannot write to the service's folder. **Not yet
+run on a real computer:** the Windows service itself, enrollment and `service adopt`, restart, shutdown, the
+session calls (`logoff`, `lock`, the warning) and the service restart; those are covered by tests with fakes only.
 
 **Who runs commands.** Only the Windows service (`service run-windows-service`, SYSTEM) runs commands by
 default; a copy started by a user from the command line or the desktop app does not, unless `enable_commands`
