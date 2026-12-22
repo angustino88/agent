@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import uuid
 import zipfile
 from pathlib import Path
@@ -46,7 +47,8 @@ PROGRAM = r"""
 using System; using System.Diagnostics;
 class Program {
   static int Main(string[] a) {
-    if (Array.IndexOf(a, "crash") >= 0 || Environment.GetEnvironmentVariable("CI_CRASH_ON") == (a.Length > 1 ? a[1] : "")) return -1073741515;
+    if (Array.IndexOf(a, "run-windows-service") >= 0) return 1;  // no real service: Windows need not wait for it
+    if (Environment.GetEnvironmentVariable("CI_CRASH_ON") == (a.Length > 1 ? a[1] : "")) return -1073741515;
     var self = Process.GetCurrentProcess().MainModule.FileName;
     var line = "\"LAUNCHER\" \"" + self + "\"";
     foreach (var x in a) line += " \"" + x + "\"";
@@ -110,6 +112,9 @@ def base():
     execute_quietly("icacls", str(folder), "/grant", "*S-1-5-11:(OI)(CI)M")
     yield folder
     execute_quietly("sc", "delete", SERVICE)
+    deadline = time.monotonic() + 40  # Windows keeps it while a start is still pending
+    while is_service() and time.monotonic() < deadline:
+        time.sleep(0.5)
     execute_quietly("schtasks", "/delete", "/tn", APP, "/f")
     execute_quietly("reg", "delete", RUN_KEY, "/v", APP, "/f")
     execute_quietly("reg", "delete", rf"HKLM\SOFTWARE\{APP}", "/f")
