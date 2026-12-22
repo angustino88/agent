@@ -24,14 +24,16 @@ LabMango unenroll [--yes]
 From source: `python src/main.py enroll ...` or `python src/agent_cli.py enroll ...`.
 The grant can also come from `LABMANGO_AGENT_GRANT` or a hidden prompt; it is never written to
 disk or logs. Exit codes follow lab-mango `docs/agent-platform/agent-cli.md`
-(0 ok, 2 grant, 3 proof, 4 conflict/already enrolled, 5 unreachable).
+(0 ok, 2 grant, 3 proof, 4 conflict or enrolled as another agent, 5 unreachable, 6 already enrolled as this agent, 7 the service is enrolled but the desktop app is not connected).
 `--ca-bundle` sets a custom CA; `--insecure` allows `http://` and skips TLS checks (testing only).
 
 State lives in `%PROGRAMDATA%\LabMango\agent\` (override with `LABMANGO_AGENT_HOME`):
 `identity.json` (agent UID, server URL and backend key, no secrets) and the private key in the Windows
 Credential Manager via `keyring` (`os_keystore`); a `keys\` file is the `software` fallback.
-The key is per Windows user when it is in Credential Manager, so enroll as the user that runs
-the agent.
+The Windows service has its own folder; see "The service's own folder" below.
+Enrolled as administrator, the app gets a key of its own in the registry (`HKLM\SOFTWARE\LabMango\DesktopApp`): every
+user of the computer can read it, only administrators can change it. An identity in the shared folder is then ignored.
+Enrolled by a normal user, the key is in that user's Credential Manager and only their app can use it.
 
 ## TLS
 
@@ -87,6 +89,7 @@ Redirects are never followed. Implementation: `src/core/agent_api/signing.py`, `
 | Monitoring policy | — | `GET /agent/monitoring-policy` every 2 min with ETag (`MonitoringCtrl`, `AgentRunner`) |
 | License checks | — | `GET /agent/license-checks` with ETag, then each due run persisted in `license_report_outbox.json` and sent to `POST /agent/license-checks/{key}/actions/report` (`LicenseCollector`, `BackendModel`, `AgentRunner`); the backend matches by license serial and updates expiry and version |
 | Backend available | `GET <backend root>` | `GET /agent/info` |
+| Remote restart | — | heartbeat `pending_commands` → `POST /agent/commands/actions/claim` → verify → `POST /agent/commands/{id}/actions/report` (`CommandExecutor`, `AgentRunner`; Windows service only, capability `commands_v1`) |
 
 The backend decides booking eligibility (approval, this computer's bench, time window). A backend
 with the `booking_refusal_reasons` capability says why it refuses a code (`refusal.code`:
@@ -102,6 +105,89 @@ follow the person's Lab Mango role: lab coordinators and administrators get them
 not enrolled, an older backend, or a local account Lab Mango does not know (such as `adminlab`). A
 person Lab Mango knows but who is not an operator does not get the screens even if listed locally.
 This only enables screens on the computer; the backend checks every action itself.
+
+### Remote commands (restart and other typed actions)
+
+An operator queues a typed action in Lab Mango; the backend refuses a user-facing one (restart, shutdown,
+logoff, lock) during an in-progress booking unless overridden with a reason. Design and state machine:
+lab-mango `docs/proposals/agent-remote-restart.md` and `core/agents/features/commands/docs/spec.md`.
+The agent (`src/core/commands`, run by `AgentRunner` in the Windows service) does no booking or activity
+check of its own, but runs nothing unless every check passes:
+
+1. The envelope's Ed25519 signature verifies against a **pinned** command key (context
+   `labmango-agent-command-v1`; golden vector `tests/commands/command_signature_vector.json`, a copy of the
+   backend's). `agent_uid` and `backend_key` are its own; `expires_at` has not passed by backend-corrected
+   time (offset from `/agent/info`; unknown or over 60 s → `clock_untrusted`); the `command_id` is not in the
+   journal; the action is a known one and carries only its own parameters (`envelope.ACTION_PARAMS`;
+   `delay_seconds` 10–600, `lines` 1–5000); it is not issued in the future or valid for over 30 min
+   (`invalid_lifetime`), so it cannot outlive the journal. A refusal is reported as
+   `rejected_by_agent` with that reason code. That includes an envelope whose signature is wrong, so whoever can
+   answer in the backend's place can make a waiting command end as refused, but never make one run. A command that was
+   already accepted and only waits for its acknowledgment is not affected by such a copy.
+2. It writes `command_checkpoint.json` with the boot time, then reports `acked` and **acts only after
+   the backend accepts it**. `409` (cancelled or expired meanwhile) or another final refusal stops it. After no
+   answer, or `409 request_in_progress`, the same ack is sent again every cycle until `expires_at`; the checkpoint
+   keeps the envelope for that, and drops it once the ack is accepted.
+3. The action (`src/core/commands/actions.py`): fixed code, except `run_command`, which runs the signed command
+   line it carries (owner decision D13):
+
+   | Action | What the agent does | Reported |
+   |---|---|---|
+   | `restart` / `shutdown` | `reboot_pending`, then `shutdown.exe /r` or `/s /t <delay> /c <message> /d p:4:1` (no shell) | after boot, a newer boot time → `succeeded`; same boot time after delay + 5 min → `failed` (`<action>_did_not_happen`). A computer that stays off cannot report: the backend confirms a shutdown by the missing heartbeats |
+   | `logoff` | warns the console user (`WTSSendMessageW`), logs the console session off after the delay (`WTSLogoffSession`); a timer, or `resume` after an agent restart; never twice, and never more than 2 min late | `succeeded` once nobody is signed in, or `nobody_signed_in`; `signed_out_by_restart` if the computer restarted first; `failed` (`interrupted`) if it is too late or the agent stopped during it |
+   | `lock` | disconnects the console session (`WTSDisconnectSession`): lock screen, programs keep running | `succeeded` once the session is disconnected |
+   | `restart_agent` | exits with code 75 without telling the service manager, whose recovery action (`sc failure … restart/5000`) starts it again. Only under the Windows service host; otherwise `failed` (`not_running_as_service`) | the new process reports `succeeded` (`agent_restarted`) |
+   | `collect_logs` | the last `lines` lines of its own `agent.log` (already redacted), ≤ 200 000 characters of JSON | `succeeded` with `result: {lines, is_truncated}` |
+   | `list_processes` | psutil: PID, name, user, CPU %, memory MB, start time of up to 500 processes, busiest first; no command lines | `succeeded` with `result: {processes, is_truncated}` |
+   | `run_command` | runs `command_line` once **as the agent service account (SYSTEM)** on a background thread, so heartbeats go on: `cmd.exe /d /s /c "<line>"` or `powershell.exe -NoProfile -NonInteractive -EncodedCommand …`, no input, no window. After `timeout_seconds` (5–600) the process and everything it started are killed. A program it leaves running in the background keeps running and does not hold up the result. NUL characters are removed. Each stream is read up to 256 KiB, then shortened to fit 200 000 characters of JSON | `succeeded` (`exit_code_<n>`, any exit code) or `failed` (`command_timed_out`) with `result: {exit_code, stdout, stderr, duration_ms, is_truncated, is_timed_out}`; `failed` (`command_not_started`) if the shell cannot start. If the agent stops while it runs: `failed` (`interrupted`), never run again |
+
+4. The final report is stored in the checkpoint before it is sent, so a retry sends the same body with the
+   same idempotency key. If the backend refuses the report for good, the result is dropped and the command is
+   reported as `failed` (`result_refused`).
+
+Checked on real Windows by CI (`tests/commands/test_on_windows.py`): `cmd` and PowerShell quoting, Unicode, exit
+codes, timeout with tree kill, background programs, and that users cannot write to the service's folder. **Not yet
+run on a real computer:** the Windows service itself, enrollment, restart, shutdown, the
+session calls (`logoff`, `lock`, the warning) and the service restart; those are covered by tests with fakes only.
+
+**Who runs commands.** Only the Windows service (`service run-windows-service`, SYSTEM) runs commands by
+default; a copy started by a user from the command line or the desktop app does not, unless `enable_commands`
+is set in its `RunnerConfig` (tests, development).
+
+**The service's own folder.** The Windows service keeps everything it trusts in
+`%SystemRoot%\System32\config\systemprofile\AppData\Local\LabMango\agent` (`src/core/winsys.py`): identity, private
+key (a file, because SYSTEM cannot read an administrator's Credential Manager), pinned command keys, checkpoint,
+journal and logs. Only SYSTEM and administrators can write there or in any folder above it. The service never reads
+or writes `%PROGRAMDATA%\LabMango\agent`, which any user can change, and ignores `--home` and
+`LABMANGO_AGENT_HOME`. Nothing is moved over from the old place. The service starts
+no program the backend names: of the license checks it runs only the built-in ones (Vector License Client,
+`-listlicenses`), with their own arguments; it leaves the others to the desktop app. It names Windows tools (`shutdown.exe`, `taskkill.exe`, `icacls.exe`, `sc.exe`) by full path.
+
+- `enroll` run **as administrator** enrolls the service and gives the desktop app its own key (`PUT /agent/app-key`), because
+  the app runs as whoever is signed in. The backend refuses that key on the command routes, so a user who reads it
+  cannot fetch commands or fake their results. `service connect-app` repeats this step. Nothing is
+  written to or deleted from the shared folder, where a user could have put a link. Run by a
+  normal user it enrolls only the desktop app and says so.
+- **Computers enrolled before this change** are enrolled once more, as administrator, with a new grant from the web
+  app. The old key is not taken over: it was readable by users. Until then the service logs that it is not enrolled
+  and sends no heartbeat; the desktop app keeps working with the old key.
+- `status`, `doctor` and `unenroll` run as administrator look at the service; `unenroll` removes
+  the service's identity and the app's key. An identity a user enrolled in the shared folder is removed by that user.
+- "Re-enroll" in the web app ends the old key. Running `enroll` with the new grant then replaces it: the stored key is
+  kept only while the backend accepts it. A running service or app picks the new key up at its next heartbeat.
+- The desktop app starts no program from ProgramData, where every user can put files. With administrator rights and
+  an identity from the shared folder it runs only the built-in license checks.
+- While the service sends heartbeats, the backend refuses the app's device list, computer details and built-in license
+  results (`403 reported_by_service`); the app drops them quietly.
+- The desktop app runs with normal rights, also for an administrator. Setup accepts only a program folder users
+  cannot change, so the app does not update itself there; an administrator installs new versions.
+- The service sends no activity report: only the app sees who uses the computer.
+- Session logs the desktop app has not sent are sent by the desktop app only, no longer by the service.
+
+**Command keys** are pinned in `commands\command_keys.json` in the service's folder, for one backend, from the installer, from the
+enrollment response, or by one `GET /agent/command-keys`. Network sources are used only with TLS
+verification on, and an existing pin is never replaced by a fetch. With TLS off and no installer key every
+command is refused (`no_pinned_key`). To pin a rotated key, re-enroll or install the new installer.
 
 ### Device observations
 
@@ -147,7 +233,8 @@ The agent supports GitHub-Actions-runner-style headless execution and OS service
 
 ```
 LabMango enroll --url <server-url> --agent-uid <uuid> [--grant eg_...] [--unattended]
-LabMango service install [--start] [--user]
+LabMango service install [--start] [--user] [--allow-unsafe-folder]
+LabMango service connect-app
 LabMango service start | stop | restart | status [--json] | uninstall
 LabMango run [--once] [--json-logs] [--log-level INFO]
 LabMango status [--json]

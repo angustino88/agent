@@ -8,17 +8,21 @@ cleanly without Windows packages.
 from __future__ import annotations
 
 import os
-from pathlib import Path
 from typing import Optional
 
-from ..agent_api import IdentityStore, default_agent_home
+from ..agent_api.identity import service_identity_store
+from ..winsys import service_home
 from .logging_utils import configure_agent_logging
 from .runner import AgentRunner, RunnerConfig
 from .service import DEFAULT_DESCRIPTION, DEFAULT_DISPLAY_NAME, DEFAULT_WINDOWS_SERVICE_NAME
 
 
-def run_windows_service(*, agent_home: Optional[Path] = None, agent_version: str = "0.0.0") -> int:
-    """Dispatch the current process to the Windows Service Control Manager."""
+def run_windows_service(*, agent_version: str = "0.0.0") -> int:
+    """Dispatch the current process to the Windows Service Control Manager.
+
+    The service always uses its own home (``winsys.service_home``), whatever ``--home`` an older installation
+    registered: a folder a user can write must not decide what SYSTEM does.
+    """
     if os.name != "nt":
         raise RuntimeError("Windows Service host can only run on Windows.")
 
@@ -27,7 +31,7 @@ def run_windows_service(*, agent_home: Optional[Path] = None, agent_version: str
     import win32service  # type: ignore[import-not-found]
     import win32serviceutil  # type: ignore[import-not-found]
 
-    home = Path(agent_home or default_agent_home())
+    home = service_home()
 
     class LabMangoWindowsService(win32serviceutil.ServiceFramework):
         _svc_name_ = DEFAULT_WINDOWS_SERVICE_NAME
@@ -51,11 +55,18 @@ def run_windows_service(*, agent_home: Optional[Path] = None, agent_version: str
                 servicemanager.PYS_SERVICE_STARTED,
                 (self._svc_name_, ""),
             )
-            logger, _ = configure_agent_logging(home / "logs", console=False)
-            store = IdentityStore(home)
+            logger, log_file = configure_agent_logging(home / "logs", console=False)
+            store = service_identity_store()
             self._runner = AgentRunner(
                 store,
-                config=RunnerConfig(mode="daemon", agent_version=agent_version),
+                config=RunnerConfig(
+                    mode="daemon",
+                    agent_version=agent_version,
+                    log_file=str(log_file) if log_file else None,
+                    is_service=True,
+                    # Only the desktop app sees who uses the computer; "free" from here would overwrite it.
+                    enable_activity_reporting=False,
+                ),
                 logger=logger,
             )
             try:

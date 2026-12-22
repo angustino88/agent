@@ -121,6 +121,49 @@ jobs:
           choco uninstall labmango -y
           if (Test-Path "C:\Program Files\LabMango") { throw "Install directory was not cleaned up by uninstall!" }
 
+      - name: Smoke-test the default install (app and service) in a central tool folder
+        shell: pwsh
+        run: |
+          $dist = (Resolve-Path "prj\build\app").Path
+          New-Item -ItemType Directory -Force "C:\CentralTools" | Out-Null
+          icacls "C:\CentralTools" /grant "*S-1-5-11:(OI)(CI)M"
+          choco install labmango -y --source "$dist" --version "${{ needs.verify.outputs.version }}" --params "'/InstallPath:C:\CentralTools\LabMango'"
+          if ($LASTEXITCODE -ne 0) { throw "Install failed: $LASTEXITCODE" }
+          icacls "C:\CentralTools"; icacls "C:\CentralTools\LabMango"
+          Start-Sleep -Seconds 10
+          $service = Get-CimInstance Win32_Service -Filter "Name='LabMangoAgent'"
+          $service | Format-List Name, State, StartName, PathName
+          if ($service.State -ne 'Running' -or $service.PathName -notlike '*C:\CentralTools\LabMango\LabMango.exe*') { throw "The service does not run from C:\CentralTools." }
+          if (icacls "C:\CentralTools\LabMango" | Select-String 'Authenticated Users') { throw "Users can change the program folder." }
+          schtasks /query /tn LabMango
+          if ($LASTEXITCODE -ne 0) { throw "The desktop app has no scheduled task." }
+          choco install labmango -y --force --source "$dist" --version "${{ needs.verify.outputs.version }}" --params "'/NoDesktopShortcut'"
+          if ($LASTEXITCODE -ne 0) { throw "Installing over the running version failed: $LASTEXITCODE" }
+          Start-Sleep -Seconds 10
+          if ((Get-Service LabMangoAgent).Status -ne 'Running') { throw "The service does not run after the second install." }
+          choco uninstall labmango -y --params "'/PurgeState'"
+          if (Test-Path "C:\CentralTools\LabMango") { throw "The program folder was not removed." }
+          if (Get-Service LabMangoAgent -ErrorAction SilentlyContinue) { throw "The service was not removed." }
+
+      - name: Copy the ZIP to the name the web app's setup page downloads
+        shell: pwsh
+        run: Copy-Item "prj\build\app\LabMango-${{ needs.verify.outputs.version }}.zip" "prj\build\app\labmango-agent-win-x64.zip"
+
+      - name: Smoke-test the ZIP as the web app's setup page installs it
+        shell: powershell
+        run: |
+          $zip = (Resolve-Path "prj\build\app\labmango-agent-win-x64.zip").Path
+          mkdir "$env:ProgramFiles\LabMango"; cd "$env:ProgramFiles\LabMango"
+          Expand-Archive -Path $zip -DestinationPath .
+          foreach ($run in 1, 2) {  # the second time the service runs already
+            .\_internal\setup.bat install --start --quiet
+            if ($LASTEXITCODE -ne 0) { throw "Setup $run failed: $LASTEXITCODE" }
+            Start-Sleep -Seconds 10
+            if ((Get-Service LabMangoAgent).Status -ne 'Running') { throw "The service does not run after setup $run." }
+          }
+          .\_internal\setup.bat uninstall --quiet
+          if ($LASTEXITCODE -ne 0) { throw "Uninstall failed: $LASTEXITCODE" }
+
       - name: Remove private key & compute SHA256SUMS-windows.txt
         if: always()
         shell: pwsh
@@ -192,7 +235,7 @@ jobs:
           sudo /tmp/labmango-linux-test/install.sh install --mode none --prefix /opt/labmango-agent --quiet
           /usr/local/bin/labmango-agent version --json
           /usr/local/bin/labmango-agent --home /tmp/labmango-linux-home doctor --offline --json || true
-          sudo /opt/labmango-linux-test/install.sh uninstall --prefix /opt/labmango-agent --purge-state --quiet
+          sudo /tmp/labmango-linux-test/install.sh uninstall --prefix /opt/labmango-agent --purge-state --quiet
           test ! -d /opt/labmango-agent
 
       - name: Scrub private key & compute SHA256SUMS-linux-x64.txt

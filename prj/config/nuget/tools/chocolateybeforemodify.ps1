@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 
 # ============================================================================
-# {{APP_DISPLAY_NAME}} — Chocolatey BeforeModify Hook
+# {{APP_DISPLAY_NAME}} - Chocolatey BeforeModify Hook
 # Runs automatically before `choco upgrade` and `choco uninstall`.
 # Stops the Windows Service and any running desktop processes so binaries
 # under the install folder are unlocked for clean upgrade or removal.

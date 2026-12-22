@@ -19,6 +19,8 @@ import platform
 import subprocess
 from pathlib import Path
 
+from src.core.winsys import system_tool
+
 
 def get_hardware_fingerprint() -> str:
     """Return a stable 64-character fingerprint derived from hardware identity.
@@ -64,7 +66,7 @@ def _get_windows_hardware_identity() -> str | None:
         try:
             result = subprocess.run(
                 [
-                    "powershell",
+                    system_tool(r"WindowsPowerShell\v1.0\powershell.exe"),
                     "-NoProfile",
                     "-NonInteractive",
                     "-Command",

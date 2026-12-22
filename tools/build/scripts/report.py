@@ -9,6 +9,11 @@ Provides:
 import re
 import sys
 
+# Output to a file or a build server uses the old Windows code page, which has no box lines or check marks.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, 'reconfigure'):
+        _stream.reconfigure(encoding='utf-8', errors='replace')
+
 # ── ANSI virtual-terminal mode (Windows 10+) ──────────────────────────────────
 def _enable_vt() -> bool:
     if sys.platform != 'win32':

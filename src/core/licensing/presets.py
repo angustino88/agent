@@ -55,5 +55,11 @@ VECTOR_LICENSE_CLIENT = {
 PRESETS = {VECTOR_LICENSE_CLIENT["key"]: VECTOR_LICENSE_CLIENT}
 
 
+def preset_commands() -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """The built-in checks' exact command lines."""
+    probes = (p["probe"] for p in PRESETS.values())
+    return tuple((probe["executable"], tuple(probe["args"])) for probe in probes if probe.get("executable"))
+
+
 def preset_executables() -> set[str]:
     return {p["probe"]["executable"] for p in PRESETS.values() if p["probe"].get("executable")}

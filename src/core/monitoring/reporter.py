@@ -27,6 +27,7 @@ from ..agent_api import errors
 from ..agent_api.client import AgentApiClient
 from ..agent_api.identity import atomic_write
 from ..agent_api.models import MonitoringPolicy, ObservationAck
+from ..sequence import next_sequence
 from .devices import ObservedDevice
 
 _MAX_SEQUENCE = 9007199254740991
@@ -117,7 +118,7 @@ class DeviceObservationReporter:
             if not force and not self._due(fingerprint, policy):
                 return None
 
-            sequence = min(_MAX_SEQUENCE, max(int(self._state.get("sequence", 0)) + 1, int(self._clock() * 1000)))
+            sequence = min(_MAX_SEQUENCE, next_sequence(int(self._state.get("sequence", 0)), self._clock()))
             body = {
                 "generation_key": policy.generation_key,
                 "collector_key": self._collector_key,
@@ -162,6 +163,9 @@ class DeviceObservationReporter:
         except (errors.Unauthenticated, errors.NotEnrolled):
             raise
         except errors.AgentApiError as error:
+            if error.code == errors.REPORTED_BY_SERVICE:
+                self._clear(batch, sent=True)  # nothing to add until the devices change or the report is due again
+                return None
             if not error.is_retryable:
                 self._log("error", f"batch rejected permanently: {error}")
                 self._clear(batch, sent=False)

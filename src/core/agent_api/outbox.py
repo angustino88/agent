@@ -255,7 +255,8 @@ class LicenseReportOutbox:
                     continue
                 except errors.AgentApiError as error:
                     if not error.is_retryable:
-                        self._log("warning", f"[Licenses] Report for {check_key} dropped: {error}")
+                        level = "debug" if error.code == errors.REPORTED_BY_SERVICE else "warning"
+                        self._log(level, f"[Licenses] Report for {check_key} dropped: {error}")
                         self.remove(check_key, idempotency_key)
                         continue
                     self._log("info", f"[Licenses] Report for {check_key} deferred: {error}")

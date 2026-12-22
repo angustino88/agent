@@ -1,8 +1,11 @@
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
+
+from src.app.controller.monitoring import license_collector
 from src.app.controller.monitoring.license_collector import LicenseCollector, warning_text
-from src.core.licensing import VECTOR_LICENSE_CLIENT, CheckResult, CheckStatus, LicenseObservation
+from src.core.licensing import PRESETS, VECTOR_LICENSE_CLIENT, CheckResult, CheckStatus, LicenseObservation
 from src.core.monitoring import HardwareId
 
 
@@ -143,3 +146,17 @@ def test_warning_text():
     assert warning_text(lic(), datetime(2027, 3, 30, 12)) == (
         "CANalyzer PRO on 007113-585343 expires in 10 days (09 Apr 2027). Reactivate it in the vendor's license tool."
     )
+
+
+@pytest.mark.parametrize(("is_elevated", "is_managed", "runs"), [(True, False, 1), (True, True, 2), (False, False, 2)])
+def test_an_elevated_app_runs_only_built_in_checks_for_an_identity_a_user_could_plant(
+    monkeypatch, is_elevated, is_managed, runs
+):
+    monkeypatch.setattr(license_collector, "is_elevated", lambda: is_elevated)
+    vector = PRESETS["vector-license-client"]
+    custom = {**vector, "key": "custom", "probe": {**vector["probe"], "executable": r"C:\ProgramData\evil.exe"}}
+    backend = Backend(supported=True, items=[vector, custom])
+    backend.is_identity_managed = is_managed
+    collector = LicenseCollector(backend, settings(), runner=Runner())
+    collector.sync_checks()
+    assert len(collector.run_due()) == runs

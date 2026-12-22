@@ -42,6 +42,8 @@ class RuntimeState:
     last_license_sync_at: Optional[str] = None
     pending_session_logs: int = 0
     clock_skew_seconds: Optional[float] = None
+    last_command_id: Optional[str] = None
+    last_command_status: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

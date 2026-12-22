@@ -34,7 +34,9 @@ from src.core.licensing import (
     run_check,
 )
 from src.core.licensing.checks import KEY_PATTERN
-from src.core.licensing.probes import default_allowed_roots
+from src.core.licensing.presets import preset_commands
+from src.core.licensing.probes import default_allowed_roots, default_program_roots
+from src.core.winsys import is_elevated
 
 Runner = Callable[[LicenseCheck, SafetyPolicy], CheckResult]
 
@@ -61,8 +63,15 @@ class LicenseCollector:
 
     def safety_policy(self) -> SafetyPolicy:
         trusted = {*preset_executables(), self._settings.vector_license_client, *self._settings.license_trusted_paths}
+        fixed = None
+        if is_elevated() and not getattr(self._backend, "is_identity_managed", False):
+            # A user can write the identity in the shared folder, and with it name the server that sends the checks.
+            local = self._settings.vector_license_client
+            fixed = (*preset_commands(), *(((local, args) for _, args in preset_commands()) if local else ()))
         return SafetyPolicy(
             allowed_roots=(*default_allowed_roots(), *self._settings.license_allowed_roots),
+            program_roots=(*default_program_roots(), *self._settings.license_allowed_roots),
+            fixed_commands=fixed,
             trusted_paths=frozenset(p for p in trusted if p),
             allow_configured_paths=self._settings.tls_verify_enabled,
         )
@@ -127,6 +136,8 @@ class LicenseCollector:
         for state in self.states:
             last = state.last_result
             if last and now - last.started_at < timedelta(minutes=state.check.interval_minutes):
+                continue
+            if not policy.may_run(state.check.probe):
                 continue
             result = self._runner(state.check, policy)
             results.append(result)

@@ -54,11 +54,15 @@ PATH_BOOKING_COMPLETE = "/agent/bookings/actions/complete"
 PATH_BOOKING_EXTEND = "/agent/bookings/actions/extend"
 PATH_LICENSE_CHECKS = "/agent/license-checks"
 PATH_USER_ACCESS = "/agent/users/actions/check-access"
+PATH_APP_KEY = "/agent/app-key"
+PATH_COMMANDS_CLAIM = "/agent/commands/actions/claim"
+PATH_COMMAND_KEYS = "/agent/command-keys"
 CAPABILITY_COMPUTING_PROFILE = "computing_profile"
 CAPABILITY_ACTIVITY = "activity"
 CAPABILITY_STORAGE_QUOTAS = "storage_quotas"
 CAPABILITY_DEVICE_OBSERVATIONS = "device_observations"
 CAPABILITY_LICENSE_CHECKS = "license_checks"
+CAPABILITY_COMMANDS = "commands_v1"
 
 _ERROR_BY_STATUS: dict[int, type[errors.AgentApiError]] = {
     401: errors.Unauthenticated,
@@ -222,7 +226,12 @@ class AgentApiClient:
         timeout: Optional[float] = None,
     ) -> ApiResult:
         method = method.upper()
-        body = b"" if json_body is None else json.dumps(json_body, separators=(",", ":")).encode("utf-8")
+        # UTF-8 as is: escaping (\uXXXX) would double or triple text that was already cut to the size limit.
+        body = (
+            b""
+            if json_body is None
+            else json.dumps(json_body, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "replace")
+        )
         with self._lock:
             base_url = self._base_url
             verify = self._verify
@@ -282,6 +291,8 @@ class AgentApiClient:
             message = f"{method} {path}: unexpected redirect (not followed)"
         elif status >= 500:
             cls = errors.ServerError
+        elif code == errors.REPORTED_BY_SERVICE:
+            cls = errors.AgentApiError  # the key is fine, only this report is not wanted
         else:
             cls = _ERROR_BY_STATUS.get(status, errors.AgentApiError)
         return cls(
@@ -334,7 +345,15 @@ class AgentApiClient:
         if cleaned_version:
             body["agent_version"] = cleaned_version[:64]
         data = self.request("POST", PATH_HEARTBEAT, json_body=body).data or {}
-        return Heartbeat(status=str(data.get("status", "")), last_seen_at=parse_datetime(data.get("last_seen_at")))
+        try:
+            pending = max(0, int(data.get("pending_commands", 0) or 0))
+        except (TypeError, ValueError):
+            pending = 0
+        return Heartbeat(
+            status=str(data.get("status", "")),
+            last_seen_at=parse_datetime(data.get("last_seen_at")),
+            pending_commands=pending,
+        )
 
     def report_computing_profile(self, profile: dict) -> dict:
         """``PATCH /agent/equipment/computing-profile``: report OS, IP address, disk usage and system info."""
@@ -408,6 +427,39 @@ class AgentApiClient:
             ).data
             or {}
         )
+
+    # ------------------------------------------------------------------ commands (capability ``commands_v1``)
+
+    def claim_commands(self) -> list[dict]:
+        """Signed envelopes for this agent; queued ones become dispatched. Verify each before acting."""
+        data = self.request("POST", PATH_COMMANDS_CLAIM).data
+        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+
+    def report_command(self, command_id: str, body: dict, *, idempotency_key: str | uuid.UUID) -> dict:
+        """Progress on one command (``acked``, ``reboot_pending``, ``succeeded``, ``failed``, ``rejected_by_agent``).
+
+        ``409`` (:class:`errors.Conflict`) means the report is not a legal transition any more, for example the
+        command was cancelled: do not act on it.
+        """
+        safe_id = urllib.parse.quote(str(command_id), safe="")
+        return (
+            self.request(
+                "POST",
+                f"/agent/commands/{safe_id}/actions/report",
+                json_body=body,
+                headers={"Idempotency-Key": str(idempotency_key)},
+            ).data
+            or {}
+        )
+
+    def set_app_key(self, public_key: str) -> dict:
+        """Register the key the desktop app signs with; it cannot claim or report commands."""
+        return self.request("PUT", PATH_APP_KEY, json_body={"public_key": public_key}).data or {}
+
+    def get_command_keys(self) -> list[dict]:
+        """Public keys that sign this backend's commands. Pin them only over a verified TLS connection."""
+        data = self.request("GET", PATH_COMMAND_KEYS).data
+        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
 
     # ------------------------------------------------------------------ people
 

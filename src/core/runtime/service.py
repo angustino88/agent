@@ -25,6 +25,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
+from ..winsys import system_tool
+
 DEFAULT_WINDOWS_SERVICE_NAME = "LabMangoAgent"
 DEFAULT_UNIX_SERVICE_NAME = "labmango-agent"
 DEFAULT_MACOS_LABEL = "com.labmango.agent"
@@ -54,6 +56,7 @@ def default_command_runner(argv: Sequence[str]) -> CommandResult:
             text=True,
             timeout=30,
             check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),  # the desktop app asks too
         )
     except FileNotFoundError as error:
         raise ServiceError(f"Required system tool not found: {argv[0]}") from error
@@ -284,6 +287,9 @@ def format_windows_binpath(argv: Sequence[str]) -> str:
     return " ".join(_quote_windows_arg(part) for part in argv)
 
 
+_ALREADY_RUNNING = 1056
+
+
 class WindowsServiceBackend:
     platform = "windows"
 
@@ -310,7 +316,7 @@ class WindowsServiceBackend:
         )
 
     def _sc(self, *args: str) -> CommandResult:
-        return self._cmd(["sc.exe", *args])
+        return self._cmd([system_tool("sc.exe"), *args])
 
     def _check(self, result: CommandResult, action: str) -> None:
         if result.returncode != 0:
@@ -351,11 +357,13 @@ class WindowsServiceBackend:
             "restart/5000/restart/15000/restart/60000",
         )
         if start:
-            self._check(self._sc("start", self.service_name), "start")
+            self.start()
         return self.status()
 
     def start(self) -> ServiceStatus:
-        self._check(self._sc("start", self.service_name), "start")
+        result = self._sc("start", self.service_name)
+        if result.returncode != _ALREADY_RUNNING:
+            self._check(result, "start")
         return self.status()
 
     def stop(self) -> ServiceStatus:

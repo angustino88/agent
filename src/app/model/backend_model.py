@@ -27,7 +27,7 @@ from src.core.agent_api import (
     AgentApiClient,
     AgentIdentity,
     BookingResult,
-    IdentityStore,
+    DesktopIdentityStore,
     LicenseReportOutbox,
     SessionLogOutbox,
     load_credentials,
@@ -36,6 +36,7 @@ from src.core.agent_api import errors as agent_errors
 from src.core.agent_api.client import CAPABILITY_COMPUTING_PROFILE, CAPABILITY_STORAGE_QUOTAS
 from src.core.licensing import CheckResult, result_body
 from src.core.monitoring import DeviceObservationReporter
+from src.core.sequence import next_sequence
 from src.core.runtime import FailureTracker, RunnerLifecycleState, RuntimeStateStore
 from src.mvc.base_model import BaseModel
 from src.mvc.task_schedule import task
@@ -46,7 +47,7 @@ MAX_LICENSE_REPORT_BYTES = 262_144
 class BackendModel(BaseModel):
     def __init__(self):
         super().__init__()
-        self._store: Optional[IdentityStore] = None
+        self._store: Optional[DesktopIdentityStore] = None
         self._client: Optional[AgentApiClient] = None
         self._session_logs: Optional[SessionLogOutbox] = None
         self._license_outbox: Optional[LicenseReportOutbox] = None
@@ -68,7 +69,7 @@ class BackendModel(BaseModel):
         self._logger = self.model.logging_model.system_logger
         debug = self.model.config_model.app_config_dynamic.app_debug_enabled
 
-        self._store = IdentityStore(self._app_config.AGENT_DIR)
+        self._store = DesktopIdentityStore(self._app_config.AGENT_DIR)
         self._state_store = RuntimeStateStore(self._app_config.AGENT_DIR)
         self._client = AgentApiClient(
             "", timeout=5, verify=self._app_settings.tls_verify, logger=self._logger if debug else None
@@ -122,6 +123,11 @@ class BackendModel(BaseModel):
         return bool(self._client and self._client.is_enrolled)
 
     @property
+    def is_identity_managed(self) -> bool:
+        """Whether an administrator gave the app its identity, so that no user can have planted it."""
+        return bool(self._store is not None and self._store.is_managed)
+
+    @property
     def backend_url(self) -> str:
         return self.identity.backend_url if self.identity else ""
 
@@ -170,11 +176,20 @@ class BackendModel(BaseModel):
                 self._license_outbox.clear()
             self._client.base_url = identity.backend_url
             self._client.verify = self._app_settings.tls_verify
+            if self._client.verify is True and self._store.is_managed:
+                self._client.verify = identity.extra.get("tls_verify") or True  # the administrator's CA bundle
             self._client.set_credentials(identity, key)
             if previous != identity:
                 self._set_heartbeat_result(None, identity_changed=True)
             self._logger.info(f"[Backend] Agent {identity.agent_uid} on {identity.backend_key}.")
             return True
+
+    def _reload_changed_key(self) -> bool:
+        """The computer was enrolled again, or got a new app key, while the app runs."""
+        _, key = load_credentials(self._store)
+        if key is None or self.identity is None or key.public_key_sha256 == self.identity.public_key_sha256:
+            return False
+        return self.reload_identity()
 
     def _enrolled_client(self) -> AgentApiClient:
         if not self.is_enrolled and not self.reload_identity():
@@ -214,7 +229,12 @@ class BackendModel(BaseModel):
             self._update_runtime_state(state=RunnerLifecycleState.NOT_ENROLLED, last_heartbeat_ok=False)
             return False
         try:
-            self._client.heartbeat(agent_version=str(self._app_config.APP_VERSION))
+            try:
+                self._client.heartbeat(agent_version=str(self._app_config.APP_VERSION))
+            except agent_errors.Unauthenticated:
+                if not self._reload_changed_key():
+                    raise
+                self._client.heartbeat(agent_version=str(self._app_config.APP_VERSION))
         except agent_errors.Unauthenticated as e:
             self._set_heartbeat_result(False)
             delay = self._heartbeat_tracker.record_failure(str(e), is_auth_error=True)
@@ -271,6 +291,8 @@ class BackendModel(BaseModel):
             self._enrolled_client().report_computing_profile(profile)
             return True
         except agent_errors.AgentApiError as e:
+            if e.code == agent_errors.REPORTED_BY_SERVICE:
+                return True
             self._logger.warning(f"[Backend] Computing profile report failed: {e}")
             return False
 
@@ -441,7 +463,7 @@ class BackendModel(BaseModel):
     def report_license_check(self, result: CheckResult) -> bool:
         """Persist one check run to the license outbox and deliver it; retried on the next call."""
         with self._lock:
-            sequence = max(self._last_license_sequence + 1, int(time.time() * 1000))
+            sequence = next_sequence(self._last_license_sequence, time.time())
             self._last_license_sequence = sequence
         body = result_body(result, sequence=sequence)
         encoded_len = len(json.dumps(body, separators=(",", ":")).encode("utf-8"))

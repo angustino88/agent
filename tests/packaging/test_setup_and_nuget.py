@@ -55,7 +55,7 @@ def test_generate_setup_file_produces_hardened_crlf_batch_script(tmp_path):
                 break
     assert xml_lines, "Task Scheduler XML block not found in setup.bat"
     xml_doc = "\n".join(xml_lines)
-    assert 'encoding="UTF-8"' in xml_doc
+    assert xml_doc.startswith('<?xml version="1.0"?>')  # schtasks refuses a file that names UTF-8
     assert "UTF-16" not in xml_doc
 
     ns = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
@@ -75,6 +75,7 @@ def test_generate_setup_file_produces_hardened_crlf_batch_script(tmp_path):
     assert '"-1"' in text
     assert '"uninstall"' in text
     assert '"--mode"' in text
+    assert 'set "MODE=both"' in text  # remote commands need the service
     assert '"--service"' in text
     assert '"--quiet"' in text
     assert "service install" in text
@@ -169,9 +170,9 @@ def test_build_nuget_end_to_end_packs_valid_opc_nupkg_with_sha256(tmp_path):
         # Validate chocolateyuninstall.ps1 recovers manifest and cleans shim/service
         uninstall_ps1 = pkg.read("tools/chocolateyuninstall.ps1").decode("utf-8")
         assert "{{" not in uninstall_ps1
-        assert "install_manifest.json" in uninstall_ps1
+        assert r"HKLM:\SOFTWARE\$appName\Agent" in uninstall_ps1
         assert "Uninstall-BinFile" in uninstall_ps1
-        assert "uninstall --quiet" in uninstall_ps1
+        assert "setup.bat" not in uninstall_ps1  # nothing from the program folder is run
 
         # Validate VERIFICATION.txt contains real checksum & no template boilerplate
         verification = pkg.read("tools/VERIFICATION.txt").decode("utf-8")
@@ -202,3 +203,9 @@ def test_build_config_excludes_tkinter_runtime_hook():
     excluded = set(BuildConfig.EXCLUDE)
     assert "tkinter" in excluded
     assert "_tkinter" in excluded
+
+
+def test_the_package_scripts_are_plain_ascii():
+    """Windows PowerShell reads a script without a byte order mark in the old code page, where a long dash ends a string."""
+    for script in (Path(__file__).resolve().parents[2] / "prj" / "config" / "nuget" / "tools").glob("*.ps1"):
+        assert script.read_bytes().isascii(), script.name

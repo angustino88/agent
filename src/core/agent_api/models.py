@@ -44,6 +44,8 @@ class EnrolledAgent:
     state: str
     enrolled_at: Optional[str]
     equipment_name: str = ""
+    # Keys that sign this backend's commands ({key_id, public_key}); empty when commands are off.
+    command_verify_keys: tuple[dict, ...] = ()
 
     @classmethod
     def from_data(cls, data: dict) -> "EnrolledAgent":
@@ -54,6 +56,9 @@ class EnrolledAgent:
             state=state.get("value", "") if isinstance(state, dict) else str(state or ""),
             enrolled_at=data.get("enrolled_at"),
             equipment_name=str(equipment.get("name", "")) if isinstance(equipment, dict) else "",
+            command_verify_keys=tuple(
+                item for item in (data.get("command_verify_keys") or ()) if isinstance(item, dict)
+            ),
         )
 
 
@@ -61,6 +66,7 @@ class EnrolledAgent:
 class Heartbeat:
     status: str
     last_seen_at: Optional[datetime]
+    pending_commands: int = 0  # signed commands waiting; claim them when > 0
 
 
 @dataclass(frozen=True)
