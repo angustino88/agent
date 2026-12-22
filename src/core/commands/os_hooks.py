@@ -9,6 +9,7 @@ directly.
 from __future__ import annotations
 
 import ctypes
+import json
 import logging
 import os
 import re
@@ -20,6 +21,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
+
+from ..winsys import system_directory, system_tool
 
 MAX_NOTIFY_CHARS = 200  # shutdown.exe /c allows 512; the backend allows 200
 DEFAULT_NOTIFY = "Lab Mango: IT restarts this computer in {delay} seconds. Save your work."
@@ -82,7 +85,7 @@ def notify_text(message: str, delay_seconds: int, action: str = "restart") -> st
 def restart_windows(delay_seconds: int, message: str) -> tuple[bool, str]:
     """Schedule a restart with the Windows warning dialog. ``(started, detail)``; never runs a shell."""
     command = [
-        "shutdown.exe",
+        system_tool("shutdown.exe"),
         "/r",
         "/t",
         str(int(delay_seconds)),
@@ -103,7 +106,7 @@ def restart_windows(delay_seconds: int, message: str) -> tuple[bool, str]:
 def shutdown_windows(delay_seconds: int, message: str) -> tuple[bool, str]:
     """Schedule a power-off with the Windows warning dialog. ``(started, detail)``; never runs a shell."""
     command = [
-        "shutdown.exe",
+        system_tool("shutdown.exe"),
         "/s",
         "/t",
         str(int(delay_seconds)),
@@ -255,8 +258,14 @@ def exit_for_service_restart(delay_seconds: float = 2.0) -> ActionResult:
 # --------------------------------------------------------------------------- read actions
 
 
+def _json_chars(value: Any) -> int:
+    """Size of ``value`` as the backend's database counts it: JSON with a space after each ``,`` and ``:``."""
+    return len(json.dumps(value, ensure_ascii=False))
+
+
 def read_log_tail(path: Path, lines: int, max_chars: int = 200_000) -> dict[str, Any]:
-    """The last ``lines`` lines of a text file, at most ``max_chars`` characters. Reads from the end only."""
+    """The last ``lines`` lines of a text file, at most ``max_chars`` characters as JSON (quotes and backslashes
+    count double there). Reads from the end only. NUL characters (a log cut by a power loss) are dropped."""
     chunk = 64 * 1024
     with open(path, "rb") as handle:
         handle.seek(0, os.SEEK_END)
@@ -268,15 +277,20 @@ def read_log_tail(path: Path, lines: int, max_chars: int = 200_000) -> dict[str,
             position -= step
             handle.seek(position)
             data = handle.read(step) + data
-    text = data.decode("utf-8", errors="replace")
+    text = data.decode("utf-8", errors="replace").replace("\x00", "")
     all_lines = text.splitlines()
     if position > 0 and all_lines:
         all_lines = all_lines[1:]  # the first one is probably cut
     tail = all_lines[-lines:]
     truncated = position > 0 or len(all_lines) > lines
-    while tail and sum(len(line) + 1 for line in tail) > max_chars:
-        tail = tail[1:]
-        truncated = True
+    size, keep = 0, len(tail)
+    while keep > 0:
+        size += _json_chars(tail[keep - 1]) + 2  # ", "
+        if size > max_chars:
+            truncated = True
+            break
+        keep -= 1
+    tail = tail[keep:]
     return {"lines": tail, "is_truncated": truncated}
 
 
@@ -314,7 +328,10 @@ def list_processes(max_count: int = MAX_PROCESSES, sample_seconds: float = 0.5) 
             }
         )
     rows.sort(key=lambda row: (-row["cpu_percent"], -row["memory_mb"], row["pid"]))
-    return {"processes": rows[:max_count], "is_truncated": len(rows) > max_count}
+    kept = rows[:max_count]
+    while kept and _json_chars(kept) > MAX_OUTPUT_JSON_CHARS:
+        kept = kept[: len(kept) * 3 // 4]
+    return {"processes": kept, "is_truncated": len(rows) > len(kept)}
 
 
 # --------------------------------------------------------------------------- run_command (owner decision D13)
@@ -333,7 +350,7 @@ def command_argv(shell: str, command_line: str) -> tuple[str | list[str], str]:
     PowerShell: ``-EncodedCommand`` (UTF-16LE, base64) carries the script with no quoting at all, and the script
     first switches the console to UTF-8 so its output decodes reliably.
     """
-    system = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+    system = system_directory()
     if shell == "cmd":
         return f'"{os.path.join(system, "cmd.exe")}" /d /s /c "{command_line}"', "oem"
     if shell == "powershell":
@@ -377,22 +394,34 @@ def run_process(
         stderr=subprocess.PIPE,
         creationflags=flags,
         shell=False,
+        bufsize=0,  # a read returns what is there, so output before a timeout is never held back
         start_new_session=sys.platform != "win32",  # POSIX: its own process group, so the tree can be killed
     )
+    collecting = threading.Lock()
+    finished = False
     buffers = {"stdout": bytearray(), "stderr": bytearray()}
     truncated = {"stdout": False, "stderr": False}
 
     def drain(name: str, stream: Any) -> None:
         buffer = buffers[name]
         try:
-            for chunk in iter(lambda: stream.read(8192), b""):
-                room = max_stream_bytes - len(buffer)
-                if room > 0:
-                    buffer.extend(chunk[:room])
-                if len(chunk) > room:
-                    truncated[name] = True
+            for chunk in iter(lambda: stream.read(65536), b""):
+                with collecting:
+                    if finished:
+                        continue  # the result is already on its way; keep the pipe from filling up
+                    room = max_stream_bytes - len(buffer)
+                    if room > 0:
+                        buffer.extend(chunk[:room])
+                    if len(chunk) > room:
+                        truncated[name] = True
         except (OSError, ValueError):
             pass
+        finally:
+            # Only the reader closes its pipe: closing it from outside waits for the read to end.
+            try:
+                stream.close()
+            except OSError:
+                pass
 
     readers = [
         threading.Thread(target=drain, args=("stdout", process.stdout), daemon=True),
@@ -411,15 +440,13 @@ def run_process(
         except subprocess.TimeoutExpired:
             pass
         exit_code = None
+    # A program the command left running in the background can hold the pipes open for as long as it lives. It is
+    # left alone: take the output so far and let the readers end with it.
+    deadline = time.monotonic() + KILL_WAIT_SECONDS
     for reader in readers:
-        # A detached grandchild can keep a pipe open; do not wait for it forever.
-        reader.join(timeout=KILL_WAIT_SECONDS)
-    for stream in (process.stdout, process.stderr):
-        try:
-            if stream is not None:
-                stream.close()
-        except OSError:
-            pass
+        reader.join(timeout=max(0.0, deadline - time.monotonic()))
+    with collecting:
+        finished = True
     result: dict[str, Any] = {
         "exit_code": exit_code,
         "stdout": _decode(bytes(buffers["stdout"]), encoding),
@@ -437,17 +464,18 @@ def run_command_line(shell: str, command_line: str, timeout_seconds: int) -> dic
 
 
 def _decode(data: bytes, encoding: str) -> str:
+    """Text without NUL characters: the backend's database cannot store them, and UTF-16 output read as ``oem``
+    (``wsl --list``) becomes readable without them."""
     try:
-        return data.decode(encoding, errors="replace")
+        text = data.decode(encoding, errors="replace")
     except LookupError:  # "oem" exists only on Windows
-        return data.decode("utf-8", errors="replace")
+        text = data.decode("utf-8", errors="replace")
+    return text.replace("\x00", "")
 
 
 def _fit_output(result: dict[str, Any], max_json_chars: int) -> dict[str, Any]:
     """Shorten the longer stream (keeping its start) until the JSON fits what the backend stores."""
-    import json
-
-    while len(json.dumps(result, separators=(",", ":"), ensure_ascii=False)) > max_json_chars:
+    while _json_chars(result) > max_json_chars:
         name = "stdout" if len(result["stdout"]) >= len(result["stderr"]) else "stderr"
         text = result[name]
         if not text:
@@ -469,7 +497,10 @@ def _kill_tree(pid: int) -> None:
     if not family:
         if sys.platform == "win32":
             subprocess.run(  # noqa: S603, S607 - fixed command
-                ["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, timeout=10, check=False
+                [system_tool("taskkill.exe"), "/F", "/T", "/PID", str(pid)],
+                capture_output=True,
+                timeout=10,
+                check=False,
             )
         else:
             try:

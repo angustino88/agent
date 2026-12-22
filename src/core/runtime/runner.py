@@ -50,7 +50,6 @@ from ..commands import (
     CommandExecutor,
     PinnedCommandKeys,
     commands_dir,
-    prepare_commands_dir,
     restart_windows,
     supports_commands,
     tls_is_verified,
@@ -60,7 +59,7 @@ from ..commands.actions import OsActions, default_os_actions
 from ..commands.envelope import MAX_CLOCK_SKEW_SECONDS
 from ..licensing import CheckResult, CheckStatus, SafetyPolicy, parse_checks, preset_executables, result_body, run_check
 from ..licensing.checks import KEY_PATTERN
-from ..licensing.probes import default_allowed_roots
+from ..licensing.probes import default_allowed_roots, service_executable_roots
 from ..monitoring import (
     PNP_COLLECTOR_KEY,
     ComputingProfileReporter,
@@ -129,8 +128,8 @@ class RunnerConfig:
     enable_state_reporting: bool = True
     enable_device_observations: bool = True
     enable_activity_reporting: bool = True
-    # Signed backend commands (restart, shutdown, ...). None: on only for the Windows service (D6), which runs as
-    # SYSTEM from a locked folder; a copy started by a user does not run commands unless this is set.
+    # Signed backend commands (restart, shutdown, ...). None: on only for the Windows service (D6), whose home no
+    # user can write; a copy started by a user does not run commands unless this is set.
     enable_commands: Optional[bool] = None
     # The agent's own log file, returned by the collect_logs command.
     log_file: Optional[str] = None
@@ -194,7 +193,6 @@ class AgentRunner:
         )
         self._commands_dir = commands_dir(store.directory)
         self._pinned_keys = PinnedCommandKeys(self._commands_dir, logger=self._logger)
-        self._commands_prepared = False
         self._command_executor: Optional[CommandExecutor] = None
         self._clock_skew: Optional[float] = None
 
@@ -338,7 +336,11 @@ class AgentRunner:
                 )
             else:
                 self._logger.warning(
-                    "[Runner] Computer is not enrolled. Run `labmango-agent enroll --url <url> --agent-uid <uuid>`."
+                    "[Runner] %s is not enrolled. Run `labmango-agent enroll --url <url> --agent-uid <uuid>`%s.",
+                    "The service" if self._config.is_service else "Computer",
+                    " as administrator, or `labmango-agent service adopt --url <url>` on a computer enrolled earlier"
+                    if self._config.is_service
+                    else "",
                 )
             self._persist_state(state=RunnerLifecycleState.NOT_ENROLLED)
             return False
@@ -370,7 +372,7 @@ class AgentRunner:
         self._policy_etag = ""
         self._watch_list = None
         self._license_etag = ""
-        self._prepare_commands()
+        self._pinned_keys = PinnedCommandKeys(self._commands_dir, backend_key=identity.backend_key, logger=self._logger)
         self._command_executor = CommandExecutor(
             self._client,
             self._commands_dir,
@@ -513,17 +515,6 @@ class AgentRunner:
         if skew is None or abs(skew) > MAX_CLOCK_SKEW_SECONDS:
             return None
         return datetime.fromtimestamp(self._clock() - skew, tz=timezone.utc)
-
-    def _prepare_commands(self) -> None:
-        """Once per process: lock the folder of trusted command files (Windows) and move older files into it.
-
-        Fails closed: a folder that cannot be locked turns commands off for this run.
-        """
-        if self._commands_prepared or not self._commands_enabled:
-            return
-        self._commands_prepared = True
-        if not prepare_commands_dir(self._store.directory, logger=self._logger):
-            self._commands_enabled = False
 
     def _ensure_command_keys(self) -> None:
         """Pin the backend's command keys once, and only over verified TLS (design D2). Never replaces a pin."""
@@ -673,6 +664,7 @@ class AgentRunner:
             allowed_roots=default_allowed_roots(),
             trusted_paths=frozenset(preset_executables()),
             allow_configured_paths=bool(verify),
+            executable_roots=service_executable_roots() if self._config.is_service else None,
         )
 
     def _run_license_checks(self) -> tuple[int, float]:

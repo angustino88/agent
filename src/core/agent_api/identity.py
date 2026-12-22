@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Optional, Protocol
 
+from ..winsys import service_home, system_tool
 from .signing import AgentKey, b64url, b64url_decode
 
 KEYRING_SERVICE = "labmango_agent"
@@ -132,7 +133,7 @@ def _restrict_windows_acl(path: Path) -> None:
             grants.append(f"{user}:(F)")
     except Exception:
         pass
-    cmd = ["icacls", str(path), "/inheritance:r"]
+    cmd = [system_tool("icacls.exe"), str(path), "/inheritance:r"]
     for grant in grants:
         cmd.extend(["/grant:r", grant])
     try:
@@ -239,8 +240,16 @@ def atomic_write(path: Path, text: str, *, private: bool = False) -> None:
         raise
 
 
+def service_identity_store() -> IdentityStore:
+    """The Windows service's identity. The key is a file there, not in the OS keystore: that one belongs to an
+    account, so what an administrator stores at enrollment SYSTEM could not read."""
+    home = service_home()
+    return IdentityStore(home, key_store=FileKeyStore(home / "keys"))
+
+
 def default_agent_home(app_name: str = "LabMango") -> Path:
-    """Machine-wide agent state folder, shared by the desktop app and the command line.
+    """Machine-wide agent state folder of the desktop app and ``run``. The Windows service has its own
+    (``winsys.service_home``), because users can write this one.
 
     ``LABMANGO_AGENT_HOME`` overrides it. Windows: ``%PROGRAMDATA%\\<app>\\agent``; elsewhere
     ``/var/lib/<app>/agent`` when writable, else ``~/.<app>/agent``.

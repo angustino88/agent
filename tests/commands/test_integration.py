@@ -11,6 +11,7 @@ import pytest
 from src.core.agent_api import AgentApiClient, AgentIdentity, AgentKey, FileKeyStore, IdentityStore, enroll
 from src.core.commands import PinnedCommandKeys, commands_dir, os_hooks
 from src.core.runtime import AgentRunner, RunnerConfig
+from src.core.winsys import system_tool
 from tests.commands.helpers import KEY_ID, SIGNER, make_envelope, public_text
 from tests.fakes import AGENT_UID, BACKEND_KEY, FakeSession
 
@@ -156,7 +157,7 @@ def test_backend_without_the_capability_is_never_asked(tmp_path):
 
 def test_after_the_reboot_the_runner_reports_success(tmp_path):
     store = _store(tmp_path)
-    PinnedCommandKeys(store.directory).pin(KEYS, source="installer")
+    PinnedCommandKeys(commands_dir(store.directory)).pin(KEYS, source="installer")
     raw = _envelope()
     cid = raw["command_id"]
     first = (
@@ -182,7 +183,7 @@ def test_after_the_reboot_the_runner_reports_success(tmp_path):
 
 def test_large_clock_offset_refuses_the_command(tmp_path):
     store = _store(tmp_path)
-    PinnedCommandKeys(store.directory).pin(KEYS, source="installer")
+    PinnedCommandKeys(commands_dir(store.directory)).pin(KEYS, source="installer")
     raw = _envelope()
     skewed = dict(info("commands_v1"))
     skewed["data"] = {**skewed["data"], "server_time": "2026-12-21T09:55:00Z"}  # 5 min behind the agent
@@ -247,7 +248,7 @@ def test_restart_runs_shutdown_without_a_shell(monkeypatch):
 
     assert os_hooks.restart_windows(45, 'Bye "now"\r\n& calc') == (True, "")
     command, kwargs = calls[0]
-    assert command == ["shutdown.exe", "/r", "/t", "45", "/c", 'Bye "now"  & calc', "/d", "p:4:1"]
+    assert command == [system_tool("shutdown.exe"), "/r", "/t", "45", "/c", 'Bye "now"  & calc', "/d", "p:4:1"]
     assert "shell" not in kwargs
 
 

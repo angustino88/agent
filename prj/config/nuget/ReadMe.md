@@ -15,7 +15,7 @@ This folder contains the Chocolatey/NuGet package templates packed by
   diagnostics.
 - `tools/chocolateyuninstall.ps1` — Reads `install_manifest.json`, stops processes/service,
   runs `_internal\setup.bat uninstall --quiet`, removes shims/shortcuts/PATH/install dir, and
-  preserves `%PROGRAMDATA%\LabMango\agent\` unless `/PurgeState` is passed.
+  preserves `%PROGRAMDATA%\LabMango\agent\` and the service's own state folder unless `/PurgeState` is passed.
 - `tools/VERIFICATION.txt` — Embedded SHA-256 digest and Ed25519 signature verification steps.
 
 ## Fleet Installation Examples
@@ -36,14 +36,21 @@ labmango-agent doctor
 ```
 
 ### Custom install path, both tray + service, no desktop shortcut
+The service runs this folder's program as SYSTEM, so outside Program Files the install stops unless you confirm with
+`/AllowCustomServicePath` that users cannot write there.
 ```powershell
 choco install labmango -y `
-  --params "'/InstallPath:C:\LabTools\LabMango /Mode:Both /Start /NoDesktopShortcut'"
+  --params "'/InstallPath:C:\LabTools\LabMango /AllowCustomServicePath /Mode:Both /Start /NoDesktopShortcut'"
 ```
 
 ### In-place upgrade (preserves enrollment, outbox, install path, and mode)
 ```powershell
 choco upgrade labmango -y
+```
+The first upgrade to a version whose service has its own state folder needs the server URL once, so that the service
+can take over the enrollment (or run `labmango-agent service adopt --url <server-url>` as administrator afterwards):
+```powershell
+choco upgrade labmango -y --params "'/EnrollUrl:https://labmango.example/api/dept_a'"
 ```
 
 ### Uninstall

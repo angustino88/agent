@@ -226,3 +226,45 @@ def test_run_process_bounds_a_huge_output():
 def test_run_process_replaces_undecodable_bytes():
     result = run_process([py, "-c", "import sys; sys.stdout.buffer.write(b'ok \\xff')"], 30)
     assert result["stdout"] == "ok \ufffd"
+
+
+def test_a_result_the_backend_refuses_is_dropped_and_the_command_closed(tmp_path, fakes, client):
+    executor = make(tmp_path, fakes, client, run_command=runner(fakes))
+    executor.handle(envelope("run_command", PARAMS))
+    client.fail["succeeded"] = errors.AgentApiError("bad", status=400, code="validation_error")
+    fakes.scheduled[0][1]()
+
+    final = bodies(client, "failed")[0]
+    assert final["result_code"] == "result_refused" and "result" not in final
+    assert executor.load_checkpoint() is None
+
+
+def test_a_finishing_thread_leaves_the_next_commands_checkpoint(tmp_path, fakes, client):
+    """The main loop may resend the stored report and start the next command before the thread is done."""
+    executor = make(tmp_path, fakes, client, run_command=runner(fakes))
+    executor.handle(envelope("run_command", PARAMS))
+    client.fail["succeeded"] = errors.BackendUnreachable("down")
+    fakes.scheduled[0][1]()
+    executor.resume()
+    executor.handle(envelope("restart", {"delay_seconds": 30}))
+    fakes.scheduled[0][1]()  # a late callback of the first command
+    assert executor.load_checkpoint().action == "restart"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="uses sh")
+def test_a_program_left_in_the_background_does_not_block_the_result():
+    started = time.monotonic()
+    result = run_process(["sh", "-c", "echo hi; sleep 30 &"], 20)
+    assert time.monotonic() - started < 15
+    assert result["stdout"] == "hi\n" and result["exit_code"] == 0 and not result["is_timed_out"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="uses sh")
+def test_output_before_a_timeout_is_kept():
+    result = run_process(["sh", "-c", "echo early; exec sleep 30"], 1)
+    assert result["is_timed_out"] and result["stdout"] == "early\n"
+
+
+def test_nul_characters_are_removed_from_the_output():
+    result = run_process([sys.executable, "-c", r"import sys; sys.stdout.write('a\0b')"], 20)
+    assert result["stdout"] == "ab"

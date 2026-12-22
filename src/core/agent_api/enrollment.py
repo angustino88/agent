@@ -113,13 +113,17 @@ def enroll(
             raise errors.AgentApiError("Backend enrolled a different agent UID.", code="identity_mismatch")
         identity = identity.enrolled(enrolled.enrolled_at)
         store.save(identity)
-        _pin_command_keys(store, enrolled.command_verify_keys, verify=verify, logger=logger)
+        _pin_command_keys(
+            store, enrolled.command_verify_keys, backend_key=info.backend_key, verify=verify, logger=logger
+        )
         return identity
     finally:
         client.close()
 
 
-def _pin_command_keys(store: IdentityStore, keys: tuple, *, verify: bool | str, logger: Optional[object]) -> None:
+def _pin_command_keys(
+    store: IdentityStore, keys: tuple, *, backend_key: str, verify: bool | str, logger: Optional[object]
+) -> None:
     """Pin the enrollment response's command keys, only over verified TLS (design D2). New enrollment replaces."""
     from ..commands.keys import PinnedCommandKeys, tls_is_verified
     from ..commands.storage import commands_dir
@@ -131,11 +135,12 @@ def _pin_command_keys(store: IdentityStore, keys: tuple, *, verify: bool | str, 
             logger.warning("[Commands] TLS verification is off: command keys from enrollment are not pinned.")
         return
     try:
-        PinnedCommandKeys(commands_dir(store.directory), logger=logger).pin(keys, source="enrollment", replace=True)
+        PinnedCommandKeys(commands_dir(store.directory), backend_key=backend_key, logger=logger).pin(
+            keys, source="enrollment", replace=True
+        )
     except OSError as error:
-        # The service locks this folder to SYSTEM and Administrators; a user cannot change which keys it trusts.
         if logger is not None:
-            logger.warning("[Commands] Command keys not pinned (%s); enroll as an administrator to pin them.", error)
+            logger.warning("[Commands] Command keys not pinned: %s", error)
 
 
 def load_credentials(store: IdentityStore) -> tuple[Optional[AgentIdentity], Optional[AgentKey]]:

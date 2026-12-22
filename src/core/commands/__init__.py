@@ -11,7 +11,7 @@ from .envelope import (
 from .executor import Checkpoint, CommandExecutor, CommandOutcome, Phase
 from .keys import PinnedCommandKeys, tls_is_verified
 from .os_hooks import boot_time, restart_windows, supports_commands
-from .storage import commands_dir, prepare_commands_dir
+from .storage import commands_dir
 
 __all__ = [
     "COMMAND_SIGNATURE_CONTEXT",
@@ -26,7 +26,6 @@ __all__ = [
     "boot_time",
     "command_message",
     "commands_dir",
-    "prepare_commands_dir",
     "restart_windows",
     "supports_commands",
     "tls_is_verified",

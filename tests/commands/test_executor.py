@@ -250,3 +250,86 @@ def test_journal_holds_no_envelope_or_signature(executor, client, world, tmp_pat
     stored = (tmp_path / "command_journal.json").read_text() + (tmp_path / "command_checkpoint.json").read_text()
     assert raw["sig"] not in stored
     assert json.loads((tmp_path / "command_journal.json").read_text())[raw["command_id"]]["phase"] == Phase.RESTARTING
+
+
+def test_a_recorded_ack_whose_answer_was_lost_is_sent_again_without_a_new_claim(executor, client, world):
+    """The backend offers an acknowledged command no more, so ``resume`` alone must get on with it."""
+    client.fail["acked"] = errors.BackendUnreachable("timeout")
+    executor.handle(envelope())
+    assert world.restarts == []
+
+    world.now = T0 + timedelta(seconds=60)
+    assert executor.resume().status == Phase.RESTARTING
+
+    assert len(world.restarts) == 1
+    ack_keys = [key for _, body, key in client.reports if body["status"] == "acked"]
+    assert len(ack_keys) == 2 and ack_keys[0] == ack_keys[1]
+    assert executor.load_checkpoint().envelope is None  # needed for the ack only
+
+
+def test_the_ack_is_not_repeated_while_the_backend_clock_is_unknown(executor, client, world):
+    client.fail["acked"] = errors.BackendUnreachable("timeout")
+    executor.handle(envelope())
+    world.server_offset_known = False
+
+    assert executor.resume() is None
+    assert executor.load_checkpoint().phase == Phase.ACKING
+    assert client.statuses() == ["acked"]
+
+
+@pytest.mark.parametrize("status", ["acked", "succeeded"])
+def test_request_in_progress_is_retried(executor, client, world, status):
+    client.fail[status] = errors.Conflict("busy", status=409, code="request_in_progress")
+    executor.handle(envelope())
+    executor.resume()
+    world.boot = T0 + timedelta(seconds=60)
+    world.now = T0 + timedelta(seconds=90)
+    executor.resume()
+    executor.resume()
+
+    assert client.statuses().count(status) == 2
+    assert client.statuses()[-1] == "succeeded"
+    assert len(world.restarts) == 1
+    assert executor.load_checkpoint() is None
+
+
+def test_a_refused_ack_never_runs_the_command(executor, client, world):
+    client.fail["acked"] = errors.AgentApiError("invalid", status=400, code="validation_error")
+    assert executor.handle(envelope()).status == "not_acked"
+    assert world.restarts == [] and executor.load_checkpoint() is None
+
+
+@pytest.mark.parametrize(("status", "kept"), [(401, True), (429, True), (503, True), (400, False), (404, False)])
+def test_only_final_refusals_end_a_report(executor, client, world, status, kept):
+    executor.handle(envelope())
+    world.boot = T0 + timedelta(seconds=60)
+    client.fail["succeeded"] = errors.AgentApiError("no", status=status)
+    executor.resume()
+    assert (executor.load_checkpoint() is not None) is kept
+
+
+@pytest.mark.parametrize(
+    "timing",
+    [
+        {"issued": T0 + timedelta(minutes=3)},
+        {"issued": T0 - timedelta(seconds=5), "ttl": timedelta(minutes=32)},
+    ],
+)
+def test_a_command_from_the_future_or_valid_for_hours_is_refused(executor, client, world, timing):
+    raw = make_envelope(**timing)
+    raw.pop("_key")
+    assert executor.handle(raw).result_code == RejectReason.INVALID_LIFETIME
+    assert world.restarts == []
+
+
+def test_a_slightly_fast_backend_clock_and_the_longest_ttl_are_accepted(executor, world):
+    raw = make_envelope(issued=T0 + timedelta(seconds=30), ttl=timedelta(minutes=30))
+    raw.pop("_key")
+    assert executor.handle(raw).status == Phase.RESTARTING
+
+
+def test_clearing_one_command_leaves_another_ones_checkpoint(executor):
+    executor.handle(envelope())
+    kept = executor.load_checkpoint()
+    executor._clear_checkpoint("some-other-command")
+    assert executor.load_checkpoint() == kept

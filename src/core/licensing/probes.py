@@ -49,11 +49,18 @@ def default_allowed_roots() -> tuple[str, ...]:
     return tuple(p for p in candidates if os.path.isdir(p))
 
 
+def service_executable_roots() -> tuple[str, ...]:
+    """Without ProgramData, where any user can create files: the service would run them as SYSTEM."""
+    data = os.path.normcase(os.environ.get("ProgramData", ""))
+    return tuple(root for root in default_allowed_roots() if not data or os.path.normcase(root) != data)
+
+
 @dataclass(frozen=True)
 class SafetyPolicy:
     allowed_roots: tuple[str, ...] = field(default_factory=default_allowed_roots)
     trusted_paths: frozenset[str] = frozenset()  # preset defaults and locally configured tool paths
     allow_configured_paths: bool = False  # True only when the backend connection is TLS-verified
+    executable_roots: tuple[str, ...] | None = None  # where programs may be started from; None: allowed_roots
 
     @staticmethod
     def _norm(path: str) -> str:
@@ -61,7 +68,7 @@ class SafetyPolicy:
         resolved = os.path.realpath(path) if os.path.isabs(path) else os.path.normpath(path)
         return os.path.normcase(os.path.normpath(resolved))
 
-    def check_path(self, path: str) -> str:
+    def check_path(self, path: str, *, executable: bool = False) -> str:
         if not path or "\x00" in path:
             raise ProbeRejected("path_not_allowed", "empty path")
         is_absolute = os.path.isabs(path) or PureWindowsPath(path).is_absolute()
@@ -72,14 +79,15 @@ class SafetyPolicy:
             return path
         if not self.allow_configured_paths:
             raise ProbeRejected("untrusted_connection", "configured paths need a TLS-verified backend connection")
-        roots = [self._norm(r) for r in self.allowed_roots if r]
+        allowed = self.executable_roots if executable and self.executable_roots is not None else self.allowed_roots
+        roots = [self._norm(r) for r in allowed if r]
         if not any(normalized == r or normalized.startswith(r.rstrip("\\/") + os.sep) for r in roots):
             raise ProbeRejected("path_not_allowed", "path is outside the allowed folders")
         return path
 
 
 def run_command(probe: Probe, policy: SafetyPolicy) -> bytes:
-    executable = policy.check_path(probe.executable)
+    executable = policy.check_path(probe.executable, executable=True)
     if not os.path.isfile(executable):
         raise ProbeUnavailable(f"{os.path.basename(executable)} is not installed")
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0

@@ -1,6 +1,7 @@
 """Typed actions beyond restart: per-action checks, how each is carried out, and what is reported."""
 
 from __future__ import annotations
+import json
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -88,7 +89,9 @@ def make(tmp_path, fakes, client, **overrides) -> CommandExecutor:
 
 
 def envelope(action: str, params: dict) -> dict:
-    return make_envelope(issued=T0 - timedelta(seconds=5), action=action, params=params)
+    raw = make_envelope(issued=T0 - timedelta(seconds=5), action=action, params=params)
+    raw.pop("_key")
+    return raw
 
 
 def bodies(client, status):
@@ -302,3 +305,59 @@ def test_logoff_is_not_repeated_while_its_report_is_still_unsent(tmp_path, fakes
     executor.resume()  # the next cycle resends the stored result
     assert executor.load_checkpoint() is None
     assert fakes.calls.count(("logoff",)) == 1
+
+
+def test_a_late_logoff_is_dropped_instead_of_signing_out_the_next_user(tmp_path, fakes, client):
+    make(tmp_path, fakes, client).handle(envelope("logoff", {"delay_seconds": 30}))
+    fakes.now = T0 + timedelta(minutes=10)
+    outcome = make(tmp_path, fakes, client).resume()
+    assert (outcome.status, bodies(client, "failed")[0]["result_code"]) == ("failed", "interrupted")
+    assert ("logoff",) not in fakes.calls
+
+
+def test_a_logoff_overtaken_by_a_computer_restart_counts_as_done(tmp_path, fakes, client):
+    make(tmp_path, fakes, client).handle(envelope("logoff", {"delay_seconds": 30}))
+    fakes.now = T0 + timedelta(days=3)
+    fakes.boot = fakes.now - timedelta(minutes=5)
+    make(tmp_path, fakes, client).resume()
+    assert bodies(client, "succeeded")[0]["result_code"] == "signed_out_by_restart"
+    assert ("logoff",) not in fakes.calls
+
+
+def test_a_logoff_cut_short_is_not_repeated(tmp_path, fakes, client):
+    class Killed(BaseException):
+        pass
+
+    def die():
+        fakes.calls.append(("logoff",))
+        raise Killed
+
+    executor = make(tmp_path, fakes, client, logoff=die)
+    executor.handle(envelope("logoff", {"delay_seconds": 10}))
+    fakes.now = T0 + timedelta(seconds=11)
+    with pytest.raises(Killed):
+        executor.resume()
+
+    assert make(tmp_path, fakes, client).resume().status == "failed"
+    assert fakes.calls.count(("logoff",)) == 1
+
+
+def test_a_stale_logoff_timer_does_not_touch_the_next_command(tmp_path, fakes, client):
+    executor = make(tmp_path, fakes, client)
+    executor.handle(envelope("logoff", {"delay_seconds": 10}))
+    fakes.now = T0 + timedelta(seconds=11)
+    executor.resume()
+    executor.handle(envelope("logoff", {"delay_seconds": 60}))
+    fakes.scheduled[0][1]()  # the first command's timer
+    assert fakes.calls.count(("logoff",)) == 1
+
+
+def test_logs_fit_the_result_limit_as_json_and_hold_no_nul(tmp_path):
+    path = tmp_path / "agent.log"
+    path.write_text("\n".join('{"level":"INFO","msg":"a\\\\b"}' for _ in range(5000)), encoding="utf-8")
+    result = read_log_tail(path, 5000, max_chars=100_000)
+    assert result["is_truncated"] and result["lines"]
+    assert len(json.dumps(result["lines"], ensure_ascii=False)) <= 100_000
+
+    path.write_bytes(b"first\n\x00\x00\x00last")
+    assert read_log_tail(path, 10)["lines"] == ["first", "last"]

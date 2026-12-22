@@ -17,7 +17,7 @@ import hashlib
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
 from cryptography.exceptions import InvalidSignature
@@ -45,6 +45,8 @@ MIN_LOG_LINES = 1
 MAX_LOG_LINES = 5000
 WIRE_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 MAX_CLOCK_SKEW_SECONDS = 60.0
+MAX_LIFETIME = timedelta(minutes=30)  # the backend's longest TTL
+CLOCK_TOLERANCE = timedelta(seconds=60)
 MIN_DELAY_SECONDS = 10
 MAX_DELAY_SECONDS = 600
 SHELLS = frozenset({"cmd", "powershell"})
@@ -65,6 +67,7 @@ class RejectReason:
     WRONG_AGENT = "wrong_agent"
     WRONG_BACKEND = "wrong_backend"
     EXPIRED = "expired"
+    INVALID_LIFETIME = "invalid_lifetime"
     CLOCK_UNTRUSTED = "clock_untrusted"
     INVALID_PARAMS = "invalid_params"
 
@@ -234,6 +237,10 @@ def verify_envelope(
         raise CommandRejected(RejectReason.WRONG_BACKEND, "command is from another backend")
     if server_now is None:
         raise CommandRejected(RejectReason.CLOCK_UNTRUSTED, "offset to the backend clock is unknown or too large")
+    issued = parse_wire_time(envelope.issued_at)
+    # The journal remembers a command for 60 min, so a command must not be able to live longer than that.
+    if issued > server_now + CLOCK_TOLERANCE or envelope.expires - issued > MAX_LIFETIME + CLOCK_TOLERANCE:
+        raise CommandRejected(RejectReason.INVALID_LIFETIME, "issued in the future or valid for too long")
     if envelope.expires <= server_now:
         raise CommandRejected(RejectReason.EXPIRED, "command has expired")
     if envelope.action not in SUPPORTED_ACTIONS:

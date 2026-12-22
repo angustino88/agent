@@ -134,8 +134,14 @@ $agentStateDir = Join-Path $programDataDir 'agent'
 if ($purgeState -and (Test-Path $agentStateDir)) {
     Write-Host "Purging agent state directory (/PurgeState): $agentStateDir" -ForegroundColor Yellow
     Remove-Item -Path $agentStateDir -Recurse -Force
-} elseif (Test-Path $agentStateDir) {
-    Write-Host "Preserved enrolled agent identity & outbox at $agentStateDir (pass /PurgeState to remove)." -ForegroundColor DarkGray
+}
+$serviceStateDir = Join-Path $Env:SystemRoot "System32\config\systemprofile\AppData\Local\$appName\agent"
+if ($purgeState -and (Test-Path $serviceStateDir)) {
+    Write-Host "Purging service state directory (/PurgeState): $serviceStateDir" -ForegroundColor Yellow
+    Remove-Item -Path $serviceStateDir -Recurse -Force
+}
+if (-not $purgeState -and ((Test-Path $agentStateDir) -or (Test-Path $serviceStateDir))) {
+    Write-Host "Preserved enrolled agent identity & outbox at $agentStateDir and $serviceStateDir (pass /PurgeState to remove)." -ForegroundColor DarkGray
 }
 
 Write-Host "$appDisplayName uninstalled successfully." -ForegroundColor Green

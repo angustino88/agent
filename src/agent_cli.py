@@ -3,6 +3,7 @@
     labmango-agent enroll --url <server-url> --agent-uid <uuid> [--grant <grant>] [--unattended]
     labmango-agent run [--once] [--json-logs] [--log-level INFO]
     labmango-agent service install [--start] | start | stop | restart | status [--json] | uninstall
+    labmango-agent service adopt --url <server-url> [--agent-uid <uuid>] [--ca-bundle <file>]   (Windows)
     labmango-agent status [--json]
     labmango-agent doctor [--json] [--offline]
     labmango-agent unenroll [--yes]
@@ -13,6 +14,10 @@ Exit codes for ``enroll``: 0 enrolled, 2 invalid or expired grant, 3 key proof r
 ``status`` exits 0 only when a heartbeat to the backend succeeds right now.
 ``doctor`` exits 0 when no checks fail (warnings are allowed).
 
+Windows: the service has its own state folder that no user can write (``src/core/winsys.py``). ``enroll`` run as
+administrator enrolls the service and gives the desktop app a copy of the identity; ``status``, ``doctor`` and
+``unenroll`` run as administrator look at the service. ``--home`` always means that one folder.
+
 Runs without Qt. The packaged app forwards these sub-commands here from ``main.py``.
 """
 
@@ -21,9 +26,11 @@ from __future__ import annotations
 import argparse
 import getpass
 import json
+import logging
 import os
 import platform
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Optional, Sequence
 
@@ -40,6 +47,8 @@ from src.core.agent_api import (  # noqa: E402
     errors,
     load_credentials,
 )
+from src.core.agent_api.identity import service_identity_store  # noqa: E402
+from src.core.commands import tls_is_verified  # noqa: E402
 from src.core.runtime import (  # noqa: E402
     AgentRunner,
     AlreadyRunningError,
@@ -52,6 +61,7 @@ from src.core.runtime import (  # noqa: E402
     is_pid_alive,
     run_diagnostics,
 )
+from src.core.winsys import is_elevated, service_home  # noqa: E402
 
 COMMANDS = ("enroll", "run", "service", "status", "doctor", "unenroll", "version")
 GRANT_ENV = "LABMANGO_AGENT_GRANT"
@@ -89,7 +99,54 @@ def _tls_verify(args: argparse.Namespace) -> bool | str:
 
 
 def _store(args: argparse.Namespace) -> IdentityStore:
+    """The desktop app's store, or the one folder named by ``--home``."""
     return IdentityStore(args.home or default_agent_home())
+
+
+def _is_windows() -> bool:
+    return sys.platform == "win32"
+
+
+def _manages_service(args: argparse.Namespace) -> bool:
+    """An administrator on Windows who named no folder works on the service."""
+    return _is_windows() and not args.home and not os.environ.get("LABMANGO_AGENT_HOME") and is_elevated()
+
+
+def _inspected_store(args: argparse.Namespace) -> IdentityStore:
+    """What ``status``, ``doctor`` and ``unenroll`` look at: the service once it is enrolled, else the shared one."""
+    if _manages_service(args):
+        store = service_identity_store()
+        if store.load() is not None:
+            return store
+    return _store(args)
+
+
+def _cli_logger() -> logging.Logger:
+    """Warnings of an interactive command, on stderr."""
+    logger = logging.getLogger("labmango.cli")
+    if not logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+        logger.addHandler(handler)
+        logger.setLevel(logging.WARNING)
+        logger.propagate = False
+    return logger
+
+
+def _copy_to_desktop_app(service_store: IdentityStore, args: argparse.Namespace) -> None:
+    """The desktop app uses the same identity from the shared folder. Nothing is ever copied the other way."""
+    identity, key = load_credentials(service_store)
+    if identity is None or key is None:
+        return
+    shared = _store(args)
+    try:
+        previous = shared.load()
+        if previous is not None and previous.agent_uid != identity.agent_uid:
+            shared.clear()
+        shared.save_key(identity.agent_uid, key)
+        shared.save(replace(identity, key_storage=shared.key_store.storage_tier))
+    except Exception as error:  # the service is enrolled; the app can be enrolled again
+        print(f"Warning: the desktop app did not get the identity: {error}", file=sys.stderr)
 
 
 def _read_grant(args: argparse.Namespace) -> Optional[str]:
@@ -109,7 +166,8 @@ def cmd_enroll(args: argparse.Namespace) -> int:
     if args.url.startswith("http://") and not args.insecure:
         print("Refusing a plain-HTTP backend URL; use HTTPS (or --insecure for local testing).", file=sys.stderr)
         return EXIT_ERROR
-    store = _store(args)
+    for_service = _manages_service(args)
+    store = service_identity_store() if for_service else _store(args)
     try:
         identity = enroll(
             store,
@@ -119,6 +177,7 @@ def cmd_enroll(args: argparse.Namespace) -> int:
             agent_version=_agent_version(),
             fingerprint="" if args.no_fingerprint else _fingerprint(),
             verify=_tls_verify(args),
+            logger=_cli_logger(),
         )
     except ValueError as error:
         print(f"Enrollment failed: {error}", file=sys.stderr)
@@ -149,6 +208,10 @@ def cmd_enroll(args: argparse.Namespace) -> int:
 
     _save_tls(store, args)
     print(f"Enrolled agent {identity.agent_uid} with backend {identity.backend_key} ({identity.key_storage} key).")
+    if for_service:
+        _copy_to_desktop_app(store, args)
+    elif _is_windows() and not args.home:
+        print("Only the desktop app is enrolled. Run enroll as administrator to enroll the Windows service.")
     return EXIT_OK
 
 
@@ -158,8 +221,6 @@ def _save_tls(store: IdentityStore, args: argparse.Namespace) -> None:
         return
     extra = dict(identity.extra)
     extra["tls_verify"] = _tls_verify(args)
-    from dataclasses import replace
-
     store.save(replace(identity, extra=extra))
 
 
@@ -213,20 +274,71 @@ def cmd_run(args: argparse.Namespace) -> int:
         return EXIT_CONFLICT
 
 
+def cmd_service_adopt(args: argparse.Namespace) -> int:
+    """Give the Windows service the identity this computer enrolled with before the service had its own folder.
+
+    The shared folder is writable by users, so only the agent's UID and key are taken from it. The server and how
+    its certificate is checked come from the administrator's arguments, the backend's name from that server, and
+    the server must accept the key. Command keys are never taken over; the service fetches them itself.
+    """
+    if not _manages_service(args):
+        print("Run this as administrator on Windows, without --home.", file=sys.stderr)
+        return EXIT_ERROR
+    verify = _tls_verify(args)
+    if not args.url.startswith("https://") or not tls_is_verified(verify):
+        print("The service needs an HTTPS server URL.", file=sys.stderr)
+        return EXIT_ERROR
+    target = service_identity_store()
+    current = target.load()
+    if current is not None and current.is_enrolled:
+        print(f"The service is already enrolled as agent {current.agent_uid}.")
+        return EXIT_CONFLICT
+    identity, key = load_credentials(_store(args))
+    if identity is None or not identity.is_enrolled or key is None:
+        print("This computer has no usable enrollment to adopt; run enroll as administrator.", file=sys.stderr)
+        return EXIT_ERROR
+    if args.agent_uid and args.agent_uid.lower() != identity.agent_uid.lower():
+        print(f"This computer is enrolled as agent {identity.agent_uid}, not {args.agent_uid}.", file=sys.stderr)
+        return EXIT_CONFLICT
+    try:
+        with AgentApiClient(args.url, verify=verify, timeout=10) as client:
+            backend_key = client.get_info().backend_key
+        adopted = replace(
+            identity,
+            backend_url=args.url,
+            backend_key=backend_key,
+            key_storage=target.key_store.storage_tier,
+            extra={"tls_verify": verify},
+        )
+        with AgentApiClient(args.url, identity=adopted, key=key, verify=verify, timeout=10) as client:
+            client.heartbeat(agent_version=_agent_version())
+    except errors.BackendUnreachable as error:
+        print(f"Backend unreachable: {error}", file=sys.stderr)
+        return EXIT_UNREACHABLE
+    except errors.AgentApiError as error:
+        print(f"The server did not accept this computer's identity: {error}", file=sys.stderr)
+        return EXIT_ERROR
+    target.save_key(adopted.agent_uid, key)
+    target.save(adopted)
+    print(f"The service now runs as agent {adopted.agent_uid} on {backend_key}.")
+    return EXIT_OK
+
+
 def cmd_service(args: argparse.Namespace) -> int:
-    store = _store(args)
+    # The Windows service has one fixed home, whatever --home says.
+    home = service_home() if _is_windows() else _store(args).directory
     action = args.service_action
     if action == "run-windows-service":
         from src.core.runtime.windows_service import run_windows_service
 
         try:
-            return run_windows_service(agent_home=store.directory, agent_version=_agent_version())
+            return run_windows_service(agent_version=_agent_version())
         except Exception as error:
             print(f"Windows service host failed: {error}", file=sys.stderr)
             return EXIT_ERROR
 
     backend = get_service_backend(
-        agent_home=store.directory,
+        agent_home=home,
         service_name=getattr(args, "service_name", None),
         user_scope=bool(getattr(args, "user", False)),
         run_as_user=getattr(args, "run_as_user", None),
@@ -236,6 +348,12 @@ def cmd_service(args: argparse.Namespace) -> int:
             svc_status = backend.install(start=bool(args.start))
             verb = "Installed and started" if args.start else "Installed"
             print(f"{verb} service {svc_status.service_name} ({svc_status.platform}, state={svc_status.state}).")
+            if _is_windows() and service_identity_store().load() is None:
+                print(
+                    "Warning: the service is not enrolled. Run enroll as administrator or, on a computer enrolled "
+                    "earlier, service adopt --url <server-url>.",
+                    file=sys.stderr,
+                )
             return EXIT_OK
         if action == "start":
             svc_status = backend.start()
@@ -268,7 +386,7 @@ def cmd_service(args: argparse.Namespace) -> int:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    store = _store(args)
+    store = _inspected_store(args)
     identity, key = load_credentials(store)
     locked, lock_meta = inspect_lock(store.directory / "runner.lock")
     runtime_state = RuntimeStateStore(store.directory).load()
@@ -322,7 +440,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
-    store = _store(args)
+    store = _inspected_store(args)
     report = run_diagnostics(
         store,
         agent_version=_agent_version(),
@@ -345,7 +463,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def cmd_unenroll(args: argparse.Namespace) -> int:
-    store = _store(args)
+    store = _inspected_store(args)
     identity = store.load()
     if identity is None:
         print("Not enrolled.")
@@ -365,6 +483,10 @@ def cmd_unenroll(args: argparse.Namespace) -> int:
         if answer.strip().lower() not in ("y", "yes"):
             return EXIT_ERROR
     store.clear()
+    shared = _store(args)
+    copy = shared.load() if shared.directory != store.directory else None
+    if copy is not None and copy.agent_uid == identity.agent_uid:
+        shared.clear()
     print(
         f"Removed local identity {identity.agent_uid}. Ask an operator to revoke or decommission it "
         "in Lab Mango; the backend still lists it until then."
@@ -462,6 +584,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_svc_status.add_argument("--user", action="store_true", help="target user-scope service")
     p_svc_status.add_argument("--service-name", help="override the default OS service name")
     p_svc_status.set_defaults(func=cmd_service)
+
+    p_svc_adopt = svc_sub.add_parser(
+        "adopt", help="Windows: let the service use the identity this computer was enrolled with earlier"
+    )
+    p_svc_adopt.add_argument("--url", required=True, help="server URL; the one in the shared folder is not trusted")
+    p_svc_adopt.add_argument("--agent-uid", help="refuse unless the computer is enrolled as this agent")
+    p_svc_adopt.add_argument("--ca-bundle", help="CA bundle used to verify the server's TLS certificate")
+    p_svc_adopt.set_defaults(func=cmd_service_adopt)
 
     p_svc_win = svc_sub.add_parser("run-windows-service", help=argparse.SUPPRESS)
     p_svc_win.set_defaults(func=cmd_service)

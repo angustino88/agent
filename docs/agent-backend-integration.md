@@ -30,6 +30,7 @@ disk or logs. Exit codes follow lab-mango `docs/agent-platform/agent-cli.md`
 State lives in `%PROGRAMDATA%\LabMango\agent\` (override with `LABMANGO_AGENT_HOME`):
 `identity.json` (agent UID, server URL and backend key, no secrets) and the private key in the Windows
 Credential Manager via `keyring` (`os_keystore`); a `keys\` file is the `software` fallback.
+The Windows service has its own folder; see "The service's own folder" below.
 The key is per Windows user when it is in Credential Manager, so enroll as the user that runs
 the agent.
 
@@ -117,26 +118,29 @@ check of its own, but runs nothing unless every check passes:
    backend's). `agent_uid` and `backend_key` are its own; `expires_at` has not passed by backend-corrected
    time (offset from `/agent/info`; unknown or over 60 s → `clock_untrusted`); the `command_id` is not in the
    journal; the action is a known one and carries only its own parameters (`envelope.ACTION_PARAMS`;
-   `delay_seconds` 10–600, `lines` 1–5000). A refusal is reported as
+   `delay_seconds` 10–600, `lines` 1–5000); it is not issued in the future or valid for over 30 min
+   (`invalid_lifetime`), so it cannot outlive the journal. A refusal is reported as
    `rejected_by_agent` with that reason code.
 2. It writes `command_checkpoint.json` with the boot time, then reports `acked` and **acts only after
-   the backend accepts it**. `409` (cancelled or expired meanwhile) stops it; no answer is retried on the
-   next claim until `expires_at`.
+   the backend accepts it**. `409` (cancelled or expired meanwhile) or another final refusal stops it. After no
+   answer, or `409 request_in_progress`, the same ack is sent again every cycle until `expires_at`; the checkpoint
+   keeps the envelope for that, and drops it once the ack is accepted.
 3. The action (`src/core/commands/actions.py`): fixed code, except `run_command`, which runs the signed command
    line it carries (owner decision D13):
 
    | Action | What the agent does | Reported |
    |---|---|---|
    | `restart` / `shutdown` | `reboot_pending`, then `shutdown.exe /r` or `/s /t <delay> /c <message> /d p:4:1` (no shell) | after boot, a newer boot time → `succeeded`; same boot time after delay + 5 min → `failed` (`<action>_did_not_happen`). A computer that stays off cannot report: the backend confirms a shutdown by the missing heartbeats |
-   | `logoff` | warns the console user (`WTSSendMessageW`), logs the console session off after the delay (`WTSLogoffSession`); a timer, or `resume` after an agent restart; never twice | `succeeded` once nobody is signed in, or `nobody_signed_in` |
+   | `logoff` | warns the console user (`WTSSendMessageW`), logs the console session off after the delay (`WTSLogoffSession`); a timer, or `resume` after an agent restart; never twice, and never more than 2 min late | `succeeded` once nobody is signed in, or `nobody_signed_in`; `signed_out_by_restart` if the computer restarted first; `failed` (`interrupted`) if it is too late or the agent stopped during it |
    | `lock` | disconnects the console session (`WTSDisconnectSession`): lock screen, programs keep running | `succeeded` once the session is disconnected |
    | `restart_agent` | exits with code 75 without telling the service manager, whose recovery action (`sc failure … restart/5000`) starts it again. Only under the Windows service host; otherwise `failed` (`not_running_as_service`) | the new process reports `succeeded` (`agent_restarted`) |
-   | `collect_logs` | the last `lines` lines of its own `agent.log` (already redacted), ≤ 200 000 characters | `succeeded` with `result: {lines, is_truncated}` |
+   | `collect_logs` | the last `lines` lines of its own `agent.log` (already redacted), ≤ 200 000 characters of JSON | `succeeded` with `result: {lines, is_truncated}` |
    | `list_processes` | psutil: PID, name, user, CPU %, memory MB, start time of up to 500 processes, busiest first; no command lines | `succeeded` with `result: {processes, is_truncated}` |
-   | `run_command` | runs `command_line` once **as the agent service account (SYSTEM)** on a background thread, so heartbeats go on: `cmd.exe /d /s /c "<line>"` or `powershell.exe -NoProfile -NonInteractive -EncodedCommand …`, no input, no window. After `timeout_seconds` (5–600) the process and everything it started are killed. Each stream is read up to 256 KiB, then shortened to fit 200 000 characters of JSON | `succeeded` (`exit_code_<n>`, any exit code) or `failed` (`command_timed_out`) with `result: {exit_code, stdout, stderr, duration_ms, is_truncated, is_timed_out}`; `failed` (`command_not_started`) if the shell cannot start. If the agent stops while it runs: `failed` (`interrupted`), never run again |
+   | `run_command` | runs `command_line` once **as the agent service account (SYSTEM)** on a background thread, so heartbeats go on: `cmd.exe /d /s /c "<line>"` or `powershell.exe -NoProfile -NonInteractive -EncodedCommand …`, no input, no window. After `timeout_seconds` (5–600) the process and everything it started are killed. A program it leaves running in the background keeps running and does not hold up the result. NUL characters are removed. Each stream is read up to 256 KiB, then shortened to fit 200 000 characters of JSON | `succeeded` (`exit_code_<n>`, any exit code) or `failed` (`command_timed_out`) with `result: {exit_code, stdout, stderr, duration_ms, is_truncated, is_timed_out}`; `failed` (`command_not_started`) if the shell cannot start. If the agent stops while it runs: `failed` (`interrupted`), never run again |
 
 4. The final report is stored in the checkpoint before it is sent, so a retry sends the same body with the
-   same idempotency key.
+   same idempotency key. If the backend refuses the report for good, the result is dropped and the command is
+   reported as `failed` (`result_refused`).
 
 Not yet run on real Windows: the session calls (`logoff`, `lock`, the warning), the service restart and the
 `cmd` / PowerShell launch of `run_command` (quoting, OEM code page) are covered by tests with fakes only. The
@@ -146,18 +150,25 @@ process runner itself (timeout, tree kill, bounded output) is tested with real p
 default; a copy started by a user from the command line or the desktop app does not, unless `enable_commands`
 is set in its `RunnerConfig` (tests, development).
 
-**Locked folder.** The files the service trusts for commands (`command_keys.json`, `command_checkpoint.json`,
-`command_journal.json`) live in `<agent home>\commands` (`src/core/commands/storage.py`). At start the service
-runs `icacls`: the agent home becomes owned by Administrators, with SYSTEM and Administrators full control and
-Users modify (the desktop app still writes its files, but no user can delete or rename `commands`); `commands`
-becomes owned by Administrators with only SYSTEM and Administrators, inherited by every file written later.
-Files from the agent home are then moved in. If any `icacls` call fails, commands are refused for that run
-(error logged). Enrolling as a non-administrator still works but cannot change the pinned keys (warning logged).
-Not yet run on real Windows. Residual: until a key is pinned, a user who rewrites `identity.json` to point at a
-server with a valid TLS certificate could have that server's key pinned by the one TLS fetch; the installer key
-(D2) closes this.
+**The service's own folder.** The Windows service keeps everything it trusts in
+`%SystemRoot%\System32\config\systemprofile\AppData\Local\LabMango\agent` (`src/core/winsys.py`): identity, private
+key (a file, because SYSTEM cannot read an administrator's Credential Manager), pinned command keys, checkpoint,
+journal and logs. Only SYSTEM and administrators can write there or in any folder above it. The service never reads
+or writes `%PROGRAMDATA%\LabMango\agent`, which any user can change, and ignores `--home` and
+`LABMANGO_AGENT_HOME`. Nothing is moved over from the old place. For the same reason the service starts no license
+tool from ProgramData, and names Windows tools (`shutdown.exe`, `taskkill.exe`, `icacls.exe`, `sc.exe`) by full path.
 
-**Command keys** are pinned in `commands\command_keys.json` in the agent home, from the installer, from the
+- `enroll` run **as administrator** enrolls the service and gives the desktop app a copy of the identity. Run by a
+  normal user it enrolls only the desktop app and says so.
+- **Computers enrolled before this change:** the service has no identity until an administrator runs
+  `labmango-agent service adopt --url <server-url> [--agent-uid <uuid>] [--ca-bundle <file>]`. Only the UID and key
+  are taken from the shared folder, and only if that server accepts them; the URL and TLS setting are the
+  administrator's. `choco upgrade` with `/EnrollUrl` runs it. Until then the service logs that it is not enrolled
+  and sends no heartbeat.
+- `status`, `doctor` and `unenroll` run as administrator look at the service; `unenroll` removes both copies.
+- Session logs the desktop app has not sent are sent by the desktop app only, no longer by the service.
+
+**Command keys** are pinned in `commands\command_keys.json` in the service's folder, for one backend, from the installer, from the
 enrollment response, or by one `GET /agent/command-keys`. Network sources are used only with TLS
 verification on, and an existing pin is never replaced by a fetch. With TLS off and no installer key every
 command is refused (`no_pinned_key`). To pin a rotated key, re-enroll or install the new installer.
@@ -207,6 +218,7 @@ The agent supports GitHub-Actions-runner-style headless execution and OS service
 ```
 LabMango enroll --url <server-url> --agent-uid <uuid> [--grant eg_...] [--unattended]
 LabMango service install [--start] [--user]
+LabMango service adopt --url <server-url> [--agent-uid <uuid>] [--ca-bundle <file>]
 LabMango service start | stop | restart | status [--json] | uninstall
 LabMango run [--once] [--json-logs] [--log-level INFO]
 LabMango status [--json]

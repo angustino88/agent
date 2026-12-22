@@ -1,6 +1,7 @@
 """Command verify keys pinned on this computer (design decision D2).
 
-``<agent_home>/commands/command_keys.json`` (locked folder, ``storage.py``) holds ``{"keys": [{"key_id", "public_key"}], "source", "pinned_at"}``.
+``<agent_home>/commands/command_keys.json`` holds ``{"keys": [{"key_id", "public_key"}], "source", "backend_key",
+"pinned_at"}``. Only the service's home (``winsys.service_home``) is trusted: no user can write it.
 Trusted sources, in order:
 
 * ``installer``: the signed installer writes the file before the first start;
@@ -48,8 +49,10 @@ def _valid(keys: Iterable[Any]) -> dict[str, str]:
 
 
 class PinnedCommandKeys:
-    def __init__(self, directory: str | Path, *, logger: Any = None):
+    def __init__(self, directory: str | Path, *, backend_key: str = "", logger: Any = None):
+        """With ``backend_key``, keys pinned for another backend are ignored (and may be replaced)."""
         self._path = Path(directory) / FILE_NAME
+        self._backend_key = backend_key
         self._logger = logger
 
     @property
@@ -66,7 +69,13 @@ class PinnedCommandKeys:
             if self._logger is not None:
                 self._logger.error("[Commands] %s is unreadable; no command key is trusted.", self._path)
             return {}
-        return _valid(raw.get("keys") if isinstance(raw, dict) else ())
+        if not isinstance(raw, dict):
+            return {}
+        # The installer's file names no backend: it is written before enrollment, by an administrator.
+        bound_to = raw.get("backend_key")
+        if bound_to and self._backend_key and bound_to != self._backend_key:
+            return {}
+        return _valid(raw.get("keys"))
 
     def source(self) -> Optional[str]:
         try:
@@ -84,6 +93,7 @@ class PinnedCommandKeys:
         document = {
             "keys": [{"key_id": key_id, "public_key": public} for key_id, public in sorted(valid.items())],
             "source": source,
+            "backend_key": self._backend_key,
             "pinned_at": datetime.now(timezone.utc).isoformat(),
         }
         atomic_write(self._path, json.dumps(document, indent=2, sort_keys=True))

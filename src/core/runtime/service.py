@@ -25,6 +25,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
+from ..winsys import system_tool
+
 DEFAULT_WINDOWS_SERVICE_NAME = "LabMangoAgent"
 DEFAULT_UNIX_SERVICE_NAME = "labmango-agent"
 DEFAULT_MACOS_LABEL = "com.labmango.agent"
@@ -310,7 +312,7 @@ class WindowsServiceBackend:
         )
 
     def _sc(self, *args: str) -> CommandResult:
-        return self._cmd(["sc.exe", *args])
+        return self._cmd([system_tool("sc.exe"), *args])
 
     def _check(self, result: CommandResult, action: str) -> None:
         if result.returncode != 0:

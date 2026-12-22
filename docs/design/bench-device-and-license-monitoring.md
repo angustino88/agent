@@ -138,7 +138,7 @@ failure; only an `ok` run replaces the license set.
 |---|---|
 | No shell | `subprocess.run([exe, *args])`, no window, stdin closed, cwd = tool folder |
 | Bounds | ≤ 16 args of ≤ 256 chars, timeout ≤ 60 s, output and files ≤ 4 MiB, ≤ 500 licenses |
-| Folders | Executables and files: absolute, under Program Files, Program Files (x86), ProgramData or `licenses.allowed_roots` |
+| Folders | Executables and files: absolute, under Program Files, Program Files (x86), ProgramData or `licenses.allowed_roots`. The Windows service starts no program from ProgramData |
 | Untrusted connection | While `tls.verify` is off, configured paths are refused (`rejected` / `untrusted_connection`) unless they are trusted defaults: preset executables, `licenses.vector_license_client`, `licenses.trusted_paths` |
 | Registry | HKLM, read only |
 
