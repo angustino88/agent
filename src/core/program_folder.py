@@ -20,7 +20,7 @@ import subprocess
 from pathlib import Path
 from typing import Iterable, NamedTuple
 
-from .winsys import system_tool
+from .winsys import is_elevated, system_tool
 
 SYSTEM = "S-1-5-18"
 ADMINISTRATORS = "S-1-5-32-544"
@@ -228,7 +228,19 @@ def _is_link(path: Path) -> bool:
 
 
 def _is_trusted_owner(sid: str) -> bool:
-    return sid in _TRUSTED_OWNERS or sid in _administrator_accounts()
+    return sid in _TRUSTED_OWNERS or sid == _elevated_user() or sid in _administrator_accounts()
+
+
+def _elevated_user() -> str | None:
+    """Who runs this with administrator rights: possibly a member through a domain group, which the list leaves out."""
+    import win32api  # type: ignore[import-not-found]
+    import win32con  # type: ignore[import-not-found]
+    import win32security  # type: ignore[import-not-found]
+
+    if not is_elevated():
+        return None
+    token = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
+    return win32security.ConvertSidToStringSid(win32security.GetTokenInformation(token, win32security.TokenUser)[0])
 
 
 def _administrator_accounts() -> set[str]:

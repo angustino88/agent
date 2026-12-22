@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from prj.config.builder.extension.setup_file_generator import generate_setup_file
+from src.core.program_folder import ADMINISTRATORS, _security
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / "prj" / "config" / "nuget" / "tools"
@@ -185,6 +186,7 @@ def test_the_default_install_in_a_shared_folder_upgrade_and_uninstall(run, base)
     installed = ok(execute(INSTALL, f"{LINKS}; Mode='Both'; InstallPath='{custom}'"))
     assert f"cannot rename or delete {base} itself" in installed, installed
     assert is_service()
+    assert {_security(path)[0] for path in (custom, *custom.rglob("*"))} == {ADMINISTRATORS}
     assert execute_quietly("schtasks", "/query", "/tn", APP).returncode == 0
     (custom / "_internal" / "old.dll").write_text("old", encoding="utf-8")
     upgraded = execute(INSTALL, LINKS)  # finds path and mode; the start of the stand-in service fails

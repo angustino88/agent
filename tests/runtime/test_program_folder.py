@@ -169,6 +169,16 @@ def test_a_shared_folder_made_by_a_user_is_refused(central, as_user):
 
 
 @on_windows_ci
+def test_an_administrator_through_a_domain_group_can_install(central, monkeypatch):
+    monkeypatch.setattr(program_folder, "_administrator_accounts", set)  # not in the computer's own list
+    app = central / "LabMango"
+    subprocess.run(["icacls", str(central), "/setowner", os.environ["USERNAME"]], check=True, capture_output=True)
+    assert any("own" in change for change in prepare_program_folder(app, program=PROGRAM))
+    install(app)
+    check_program_folder(app)
+
+
+@on_windows_ci
 def test_full_control_for_users_above_is_refused(central):
     grant(central, f"*{AUTHENTICATED}:(OI)(CI)F")
     with pytest.raises(ProgramFolderError, match="full control"):

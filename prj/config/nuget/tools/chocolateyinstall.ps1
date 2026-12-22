@@ -151,6 +151,9 @@ try {
         Remove-Item -LiteralPath $item.FullName -Recurse -Force
     }
     Copy-Item -Path (Join-Path $stageDir '*') -Destination $installPath -Recurse -Force
+    # Windows makes the person who installs the owner, and an owner can always change the rights.
+    & (Join-Path $system32 'icacls.exe') $installPath /setowner '*S-1-5-32-544' /T /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "The owner of the files in $installPath could not be set." }
 } finally {
     if (Test-Path $stageDir) {
         Remove-Item -Path $stageDir -Recurse -Force -ErrorAction SilentlyContinue
