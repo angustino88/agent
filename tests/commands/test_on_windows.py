@@ -11,7 +11,10 @@ from pathlib import Path
 import pytest
 
 from src.core import winsys
+from src.core.agent_api.identity import AppKeyStore, FileKeyStore
+from src.core.agent_api.signing import AgentKey
 from src.core.commands.os_hooks import run_command_line
+from tests.fakes import AGENT_UID
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows")
 
@@ -76,3 +79,31 @@ def test_users_cannot_write_to_the_service_folder_or_above_it():
 
 def _below_windows(path: Path) -> bool:
     return str(path).lower().startswith(str(Path(winsys.system_directory()).parent).lower())
+
+
+def test_the_service_key_is_for_administrators_and_the_app_key_for_every_user(tmp_path):
+    key = AgentKey.generate()
+    FileKeyStore(tmp_path / "keys", for_service=True).save(AGENT_UID, key)
+    subprocess.run(["icacls", str(tmp_path), "/grant", "*S-1-5-32-545:(OI)(CI)(RX)"], check=True, capture_output=True)
+    AppKeyStore(tmp_path / "app_keys").save(AGENT_UID, key)
+
+    def readers(folder: str) -> set[str]:
+        path = tmp_path / folder / f"{AGENT_UID}.key"
+        done = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-Command",
+                f"(Get-Acl -LiteralPath '{path}').GetAccessRules($true, $true,"
+                " [Security.Principal.SecurityIdentifier]) | % { $_.IdentityReference.Value }",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env={name: value for name, value in os.environ.items() if name.upper() != "PSMODULEPATH"},
+        )
+        assert done.returncode == 0 and not done.stderr.strip(), done.stderr
+        return set(done.stdout.split())
+
+    assert readers("keys") == {"S-1-5-18", "S-1-5-32-544"}
+    assert "S-1-5-32-545" in readers("app_keys")

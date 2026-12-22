@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import uuid
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Optional, Protocol
@@ -18,6 +19,17 @@ from ..winsys import service_home, system_tool
 from .signing import AgentKey, b64url, b64url_decode
 
 KEYRING_SERVICE = "labmango_agent"
+
+
+APP_KEY_FOLDER = "app_keys"
+
+
+def canonical_agent_uid(value: str) -> str:
+    """The backend compares the header to ``str(UUID(...))``: lowercase, hyphenated."""
+    try:
+        return str(uuid.UUID(str(value).strip()))
+    except (ValueError, AttributeError) as error:
+        raise ValueError("Agent UID must be a UUID.") from error
 
 
 class IdentityState:
@@ -92,8 +104,10 @@ class FileKeyStore:
 
     storage_tier = "software"
 
-    def __init__(self, directory: str | os.PathLike):
+    def __init__(self, directory: str | os.PathLike, *, for_service: bool = False):
+        """``for_service``: only SYSTEM and administrators get rights, not the account that runs this."""
         self._dir = Path(directory)
+        self._for_service = for_service
 
     def _path(self, agent_uid: str) -> Path:
         return self._dir / f"{agent_uid}.key"
@@ -108,11 +122,10 @@ class FileKeyStore:
         self._dir.mkdir(parents=True, exist_ok=True)
         if os.name == "posix":
             os.chmod(self._dir, 0o700)
+        if os.name == "nt":
+            _restrict_windows_acl(self._dir, include_user=not self._for_service)  # first: the file inherits it
         key_path = self._path(agent_uid)
         atomic_write(key_path, b64url(key.private_bytes), private=True)
-        if os.name == "nt":
-            _restrict_windows_acl(self._dir)
-            _restrict_windows_acl(key_path)
 
     def delete(self, agent_uid: str) -> None:
         try:
@@ -121,19 +134,28 @@ class FileKeyStore:
             pass
 
 
-def _restrict_windows_acl(path: Path) -> None:
-    """Best-effort Windows ACL tightening: SYSTEM, Administrators, and current user only."""
+class AppKeyStore(FileKeyStore):
+    """The desktop app's own key, readable by everyone who can sign in to this computer: the app runs as any of
+    them. It can report and handle bookings, but the backend refuses it on the command routes."""
+
+    def save(self, agent_uid: str, key: AgentKey) -> None:
+        self._dir.mkdir(parents=True, exist_ok=True)
+        atomic_write(self._path(agent_uid), b64url(key.private_bytes))
+
+
+def _restrict_windows_acl(folder: Path, *, include_user: bool) -> None:
+    """Best-effort Windows ACL tightening of a key folder: SYSTEM, Administrators, and maybe the current user."""
     import getpass
     import subprocess
 
-    grants = ["*S-1-5-18:(F)", "*S-1-5-32-544:(F)"]  # SYSTEM, BUILTIN\Administrators
+    grants = ["*S-1-5-18:(OI)(CI)(F)", "*S-1-5-32-544:(OI)(CI)(F)"]  # SYSTEM, BUILTIN\Administrators
     try:
-        user = getpass.getuser()
+        user = getpass.getuser() if include_user else ""
         if user:
-            grants.append(f"{user}:(F)")
+            grants.append(f"{user}:(OI)(CI)(F)")
     except Exception:
         pass
-    cmd = [system_tool("icacls.exe"), str(path), "/inheritance:r"]
+    cmd = [system_tool("icacls.exe"), str(folder), "/inheritance:r"]
     for grant in grants:
         cmd.extend(["/grant:r", grant])
     try:
@@ -185,8 +207,10 @@ class IdentityStore:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             known = {f for f in AgentIdentity.__dataclass_fields__}
-            return AgentIdentity(**{k: v for k, v in raw.items() if k in known})
-        except (OSError, ValueError, TypeError):
+            identity = AgentIdentity(**{k: v for k, v in raw.items() if k in known})
+            # The UID names key files, and users can write the desktop app's identity file.
+            return replace(identity, agent_uid=canonical_agent_uid(identity.agent_uid))
+        except (OSError, ValueError, TypeError, AttributeError):
             return None
 
     def save(self, identity: AgentIdentity) -> None:
@@ -202,6 +226,7 @@ class IdentityStore:
         stores = [self._key_store]
         if not isinstance(self._key_store, FileKeyStore):
             stores.append(FileKeyStore(self._dir / "keys"))
+        stores.append(AppKeyStore(self._dir / APP_KEY_FOLDER))
         for store in stores:
             key = store.load(identity.agent_uid)
             if key is not None and key.public_key_sha256 == identity.public_key_sha256:
@@ -216,6 +241,7 @@ class IdentityStore:
         if identity is not None:
             self._key_store.delete(identity.agent_uid)
             FileKeyStore(self._dir / "keys").delete(identity.agent_uid)
+            AppKeyStore(self._dir / APP_KEY_FOLDER).delete(identity.agent_uid)
         try:
             self.path.unlink()
         except FileNotFoundError:
@@ -244,7 +270,7 @@ def service_identity_store() -> IdentityStore:
     """The Windows service's identity. The key is a file there, not in the OS keystore: that one belongs to an
     account, so what an administrator stores at enrollment SYSTEM could not read."""
     home = service_home()
-    return IdentityStore(home, key_store=FileKeyStore(home / "keys"))
+    return IdentityStore(home, key_store=FileKeyStore(home / "keys", for_service=True))
 
 
 def default_agent_home(app_name: str = "LabMango") -> Path:

@@ -13,26 +13,22 @@ $appName        = '{{APP_NAME}}'
 $appDisplayName = '{{APP_DISPLAY_NAME}}'
 $serviceName    = '{{SERVICE_NAME}}'
 
-$programDataDir = Join-Path $Env:ProgramData $appName
-$manifestPath   = Join-Path $programDataDir 'install_manifest.json'
-
-$manifest = $null
-if (Test-Path $manifestPath) {
-    try {
-        $manifest = Get-Content -Path $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    } catch {
-        Write-Warning "Could not read install manifest at ${manifestPath}: $_"
-    }
-}
+# What an earlier install recorded. Only administrators can write below HKLM\SOFTWARE; anyone can create files in
+# ProgramData, so the install_manifest.json that earlier versions kept there is not read.
+$registryPath = "HKLM:\SOFTWARE\$appName\Agent"
+$recorded = Get-ItemProperty -Path $registryPath -ErrorAction SilentlyContinue
+$system32 = [Environment]::GetFolderPath('System')
 
 $pp = Get-PackageParameters
 $installPath = if ($pp.InstallPath) {
     $pp.InstallPath.Trim().TrimEnd('\')
-} elseif ($manifest -and $manifest.installPath) {
-    [string]$manifest.installPath
+} elseif ($recorded -and $recorded.InstallPath) {
+    [string]$recorded.InstallPath
 } else {
     Join-Path $Env:ProgramFiles $appName
 }
+$installPath = [System.IO.Path]::GetFullPath($installPath).TrimEnd('\')
+$isInstalledHere = Test-Path (Join-Path $installPath "$appName.exe")
 $purgeState = [bool]$pp.PurgeState
 
 Write-Host "Uninstalling $appDisplayName from $installPath..." -ForegroundColor Cyan
@@ -57,9 +53,9 @@ if ($procs.Count -gt 0) {
 # 2. Remove scheduled task, registry startup & Windows Service via setup.bat
 # ------------------------------
 $setupBat = Join-Path $installPath '_internal\setup.bat'
-if (Test-Path $setupBat) {
+if ($isInstalledHere -and (Test-Path $setupBat)) {
     Write-Host "Removing host startup configuration via setup.bat..." -ForegroundColor Cyan
-    $proc = Start-Process -FilePath 'cmd.exe' `
+    $proc = Start-Process -FilePath (Join-Path $system32 'cmd.exe') `
         -ArgumentList "/c `"`"$setupBat`" uninstall --quiet`"" `
         -WorkingDirectory $installPath `
         -NoNewWindow -Wait -PassThru
@@ -69,9 +65,9 @@ if (Test-Path $setupBat) {
 } else {
     # Fallback cleanup if install dir was already partially removed
     if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
-        & sc.exe delete $serviceName | Out-Null
+        & (Join-Path $system32 'sc.exe') delete $serviceName | Out-Null
     }
-    & schtasks /delete /tn $appName /f 2>$null | Out-Null
+    & (Join-Path $system32 'schtasks.exe') /delete /tn $appName /f 2>$null | Out-Null
 }
 
 # ------------------------------
@@ -88,10 +84,6 @@ $shortcuts = @(
     (Join-Path ([Environment]::GetFolderPath('Desktop')) "$appDisplayName.lnk"),
     (Join-Path ([Environment]::GetFolderPath('Desktop')) "$appName.lnk")
 )
-if ($manifest) {
-    if ($manifest.startMenuLink) { $shortcuts += [string]$manifest.startMenuLink }
-    if ($manifest.desktopLink)   { $shortcuts += [string]$manifest.desktopLink }
-}
 foreach ($link in ($shortcuts | Where-Object { $_ } | Select-Object -Unique)) {
     if (Test-Path $link) {
         Write-Host "Removing shortcut: $link" -ForegroundColor Yellow
@@ -116,24 +108,36 @@ if ($machinePath) {
 }
 
 # ------------------------------
-# 5. Remove installed binaries & install manifest
+# 5. Remove installed binaries & the recorded path
 # ------------------------------
-if (Test-Path $installPath) {
+if ((Test-Path $installPath) -and -not $isInstalledHere) {
+    Write-Warning "$installPath holds no $appName.exe; not removed. Remove it by hand if it belongs to $appDisplayName."
+} elseif (Test-Path $installPath) {
     Write-Host "Removing install directory: $installPath" -ForegroundColor Yellow
     Remove-Item -Path $installPath -Recurse -Force
 }
 
-if (Test-Path $manifestPath) {
-    Remove-Item -Path $manifestPath -Force -ErrorAction SilentlyContinue
+if (Test-Path $registryPath) {
+    Remove-Item -Path $registryPath -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 # ------------------------------
 # 6. Agent state retention (preserve identity/outbox unless /PurgeState)
 # ------------------------------
+# Users can write to the folder in ProgramData, so it may be or hold a link to another place. "rd /s" removes links
+# without following them; a link in place of the folder's parent is left alone.
+$programDataDir = Join-Path $Env:ProgramData $appName
 $agentStateDir = Join-Path $programDataDir 'agent'
+function Remove-Tree([string]$Path) {
+    & (Join-Path $system32 'cmd.exe') /d /c rd /s /q "`"$Path`""
+}
 if ($purgeState -and (Test-Path $agentStateDir)) {
     Write-Host "Purging agent state directory (/PurgeState): $agentStateDir" -ForegroundColor Yellow
-    Remove-Item -Path $agentStateDir -Recurse -Force
+    if ((Get-Item -Path $programDataDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        Write-Warning "$programDataDir is a link; not purged. Check where it leads and remove it by hand."
+    } else {
+        Remove-Tree $agentStateDir
+    }
 }
 $serviceStateDir = Join-Path $Env:SystemRoot "System32\config\systemprofile\AppData\Local\$appName\agent"
 if ($purgeState -and (Test-Path $serviceStateDir)) {

@@ -15,6 +15,7 @@ REM  Options:
 REM    --mode <mode>        Startup mode: desktop (default) | service | both
 REM    --service            Shorthand for --mode service
 REM    --start              Start the Windows service after install
+REM    --allow-custom-path  Accept a service outside Program Files (no user may write to its folder)
 REM    --quiet, --no-pause  Non-interactive mode (never pause on exit)
 REM    -h, --help           Show this usage text
 REM
@@ -31,9 +32,13 @@ set "TASK_NAME=%APP_NAME%"
 set "RUN_REG_HKLM=HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
 set "RUN_REG_HKCU=HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
 
+REM Full paths: a bare name is looked for in the current folder first.
+set "SYS=%SystemRoot%\System32"
+
 set "ACTION=install"
 set "MODE=desktop"
 set "START_AFTER=0"
+set "SERVICE_ARGS="
 set "QUIET=0"
 set "EXIT_CODE=0"
 
@@ -82,6 +87,11 @@ if /I "%ARG%"=="--start" (
     shift
     goto :parse_args
 )
+if /I "%ARG%"=="--allow-custom-path" (
+    set "SERVICE_ARGS= --allow-custom-path"
+    shift
+    goto :parse_args
+)
 if /I "%ARG%"=="--quiet" (
     set "QUIET=1"
     shift
@@ -122,7 +132,7 @@ if exist "%PARENT_DIR%\%APP_NAME%.exe" (
 )
 
 REM ---- Require elevation -----------------------------------------------------
-net session >nul 2>&1
+"%SYS%\net.exe" session >nul 2>&1
 if errorlevel 1 (
     echo [ERROR] Administrator privileges are required to run %APP_DISPLAY_NAME% setup.
     echo         Right-click and select "Run as administrator", or run from an elevated prompt.
@@ -167,31 +177,31 @@ REM ============================================================================
 echo [INFO] Removing %APP_DISPLAY_NAME% startup configuration (action=uninstall)
 
 REM 1. Stop and uninstall Windows Service if present
-sc.exe query "%SERVICE_NAME%" >nul 2>&1
+"%SYS%\sc.exe" query "%SERVICE_NAME%" >nul 2>&1
 if not errorlevel 1 (
     echo [INFO] Stopping and removing Windows Service "%SERVICE_NAME%"...
     if exist "%EXEC_FILE%" (
         "%EXEC_FILE%" service uninstall
     ) else (
-        sc.exe stop "%SERVICE_NAME%" >nul 2>&1
-        sc.exe delete "%SERVICE_NAME%" >nul 2>&1
+        "%SYS%\sc.exe" stop "%SERVICE_NAME%" >nul 2>&1
+        "%SYS%\sc.exe" delete "%SERVICE_NAME%" >nul 2>&1
     )
 ) else (
     echo [INFO] Windows Service "%SERVICE_NAME%" not installed; skipping.
 )
 
 REM 2. Stop running desktop agent instances cleanly before cleanup
-tasklist /FI "IMAGENAME eq %APP_NAME%.exe" 2>nul | find /I "%APP_NAME%.exe" >nul
+"%SYS%\tasklist.exe" /FI "IMAGENAME eq %APP_NAME%.exe" 2>nul | "%SYS%\find.exe" /I "%APP_NAME%.exe" >nul
 if not errorlevel 1 (
     echo [INFO] Stopping running %APP_NAME%.exe process...
-    taskkill /IM "%APP_NAME%.exe" /T /F >nul 2>&1
+    "%SYS%\taskkill.exe" /IM "%APP_NAME%.exe" /T /F >nul 2>&1
 )
 
 REM 3. Remove scheduled task if present
-schtasks /query /tn "%TASK_NAME%" >nul 2>&1
+"%SYS%\schtasks.exe" /query /tn "%TASK_NAME%" >nul 2>&1
 if not errorlevel 1 (
     echo [INFO] Deleting Task Scheduler entry "%TASK_NAME%"...
-    schtasks /delete /tn "%TASK_NAME%" /f >nul 2>&1
+    "%SYS%\schtasks.exe" /delete /tn "%TASK_NAME%" /f >nul 2>&1
     if errorlevel 1 (
         echo [WARN] Could not delete scheduled task "%TASK_NAME%".
     )
@@ -200,16 +210,16 @@ if not errorlevel 1 (
 )
 
 REM 4. Remove machine-wide and legacy per-user Run registry entries
-reg query "%RUN_REG_HKLM%" /v "%TASK_NAME%" >nul 2>&1
+"%SYS%\reg.exe" query "%RUN_REG_HKLM%" /v "%TASK_NAME%" >nul 2>&1
 if not errorlevel 1 (
     echo [INFO] Removing HKLM startup entry "%TASK_NAME%"...
-    reg delete "%RUN_REG_HKLM%" /v "%TASK_NAME%" /f >nul 2>&1
+    "%SYS%\reg.exe" delete "%RUN_REG_HKLM%" /v "%TASK_NAME%" /f >nul 2>&1
 )
 
-reg query "%RUN_REG_HKCU%" /v "%TASK_NAME%" >nul 2>&1
+"%SYS%\reg.exe" query "%RUN_REG_HKCU%" /v "%TASK_NAME%" >nul 2>&1
 if not errorlevel 1 (
     echo [INFO] Removing legacy HKCU startup entry "%TASK_NAME%"...
-    reg delete "%RUN_REG_HKCU%" /v "%TASK_NAME%" /f >nul 2>&1
+    "%SYS%\reg.exe" delete "%RUN_REG_HKCU%" /v "%TASK_NAME%" /f >nul 2>&1
 )
 
 echo [OK] %APP_DISPLAY_NAME% startup configuration removed.
@@ -219,7 +229,8 @@ REM ============================================================================
 REM  SUBROUTINES
 REM ============================================================================
 :install_desktop
-set "XML_FILE=%TEMP%\%APP_NAME%_task_%RANDOM%_%RANDOM%.xml"
+REM Next to the program, not in TEMP: nobody can change the task between writing and registering it.
+set "XML_FILE=%APP_ROOT%\%APP_NAME%_task_%RANDOM%_%RANDOM%.xml"
 echo [INFO] Writing Task Scheduler definition to temporary XML...
 
 (
@@ -296,7 +307,7 @@ if not exist "%XML_FILE%" (
 )
 
 echo [INFO] Registering Task Scheduler entry "%TASK_NAME%"...
-schtasks /create /tn "%TASK_NAME%" /xml "%XML_FILE%" /f
+"%SYS%\schtasks.exe" /create /tn "%TASK_NAME%" /xml "%XML_FILE%" /f
 set "TASK_RC=!errorlevel!"
 del /f /q "%XML_FILE%" >nul 2>&1
 
@@ -306,16 +317,16 @@ if !TASK_RC! neq 0 (
 )
 
 echo [INFO] Registering machine-wide HKLM Run startup entry...
-reg add "%RUN_REG_HKLM%" /v "%TASK_NAME%" /t REG_SZ /d "\"%EXEC_FILE%\"" /f >nul
+"%SYS%\reg.exe" add "%RUN_REG_HKLM%" /v "%TASK_NAME%" /t REG_SZ /d "\"%EXEC_FILE%\"" /f >nul
 if errorlevel 1 (
     echo [ERROR] Failed to write HKLM Run registry entry.
     exit /b 1
 )
 
 REM Clean up legacy per-user HKCU entry if present from older versions
-reg query "%RUN_REG_HKCU%" /v "%TASK_NAME%" >nul 2>&1
+"%SYS%\reg.exe" query "%RUN_REG_HKCU%" /v "%TASK_NAME%" >nul 2>&1
 if not errorlevel 1 (
-    reg delete "%RUN_REG_HKCU%" /v "%TASK_NAME%" /f >nul 2>&1
+    "%SYS%\reg.exe" delete "%RUN_REG_HKCU%" /v "%TASK_NAME%" /f >nul 2>&1
 )
 
 exit /b 0
@@ -323,9 +334,9 @@ exit /b 0
 :install_service
 echo [INFO] Installing Windows Service "%SERVICE_NAME%"...
 if "%START_AFTER%"=="1" (
-    "%EXEC_FILE%" service install --service-name "%SERVICE_NAME%" --start
+    "%EXEC_FILE%" service install --service-name "%SERVICE_NAME%" --start%SERVICE_ARGS%
 ) else (
-    "%EXEC_FILE%" service install --service-name "%SERVICE_NAME%"
+    "%EXEC_FILE%" service install --service-name "%SERVICE_NAME%"%SERVICE_ARGS%
 )
 if errorlevel 1 (
     echo [ERROR] Windows Service installation failed.

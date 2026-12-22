@@ -169,7 +169,7 @@ def test_build_nuget_end_to_end_packs_valid_opc_nupkg_with_sha256(tmp_path):
         # Validate chocolateyuninstall.ps1 recovers manifest and cleans shim/service
         uninstall_ps1 = pkg.read("tools/chocolateyuninstall.ps1").decode("utf-8")
         assert "{{" not in uninstall_ps1
-        assert "install_manifest.json" in uninstall_ps1
+        assert r"HKLM:\SOFTWARE\$appName\Agent" in uninstall_ps1
         assert "Uninstall-BinFile" in uninstall_ps1
         assert "uninstall --quiet" in uninstall_ps1
 

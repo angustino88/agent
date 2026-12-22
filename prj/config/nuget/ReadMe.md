@@ -11,9 +11,9 @@ This folder contains the Chocolatey/NuGet package templates packed by
   `LabMango.exe` processes prior to upgrade or uninstall so binaries are never file-locked.
 - `tools/chocolateyinstall.ps1` — Verifies the bundled ZIP's SHA-256, replaces binaries
   cleanly, updates Machine `PATH`, installs the `labmango-agent` CLI shim, optionally enrolls
-  unattended, runs `_internal\setup.bat`, persists `install_manifest.json`, and runs offline
+  unattended, runs `_internal\setup.bat`, records path and mode in `HKLM\SOFTWARE\LabMango\Agent`, and runs offline
   diagnostics.
-- `tools/chocolateyuninstall.ps1` — Reads `install_manifest.json`, stops processes/service,
+- `tools/chocolateyuninstall.ps1` — Reads that registry key, stops processes/service,
   runs `_internal\setup.bat uninstall --quiet`, removes shims/shortcuts/PATH/install dir, and
   preserves `%PROGRAMDATA%\LabMango\agent\` and the service's own state folder unless `/PurgeState` is passed.
 - `tools/VERIFICATION.txt` — Embedded SHA-256 digest and Ed25519 signature verification steps.
@@ -37,20 +37,23 @@ labmango-agent doctor
 
 ### Custom install path, both tray + service, no desktop shortcut
 The service runs this folder's program as SYSTEM, so outside Program Files the install stops unless you confirm with
-`/AllowCustomServicePath` that users cannot write there.
+`/AllowCustomPath` that users cannot write there.
 ```powershell
 choco install labmango -y `
-  --params "'/InstallPath:C:\LabTools\LabMango /AllowCustomServicePath /Mode:Both /Start /NoDesktopShortcut'"
+  --params "'/InstallPath:C:\LabTools\LabMango /AllowCustomPath /Mode:Both /Start /NoDesktopShortcut'"
 ```
 
 ### In-place upgrade (preserves enrollment, outbox, install path, and mode)
 ```powershell
 choco upgrade labmango -y
 ```
-The first upgrade to a version whose service has its own state folder needs the server URL once, so that the service
-can take over the enrollment (or run `labmango-agent service adopt --url <server-url>` as administrator afterwards):
+Upgrading from a version that kept `install_manifest.json` in ProgramData needs two things once. If the computer used `/InstallPath` or `/Mode`, pass them
+again: the old record in ProgramData could be changed by users and is ignored. If it runs the service, enroll it with
+a new grant from the web app, because users could read the old key:
 ```powershell
-choco upgrade labmango -y --params "'/EnrollUrl:https://labmango.example/api/dept_a'"
+$env:LABMANGO_AGENT_GRANT = "eg_..."
+choco upgrade labmango -y --params "'/Mode:Service /Start /EnrollUrl:https://labmango.example/api/dept_a /AgentUid:<uuid>'"
+Remove-Item Env:LABMANGO_AGENT_GRANT
 ```
 
 ### Uninstall

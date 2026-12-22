@@ -58,8 +58,9 @@ from ..commands import boot_time as os_boot_time
 from ..commands.actions import OsActions, default_os_actions
 from ..commands.envelope import MAX_CLOCK_SKEW_SECONDS
 from ..licensing import CheckResult, CheckStatus, SafetyPolicy, parse_checks, preset_executables, result_body, run_check
+from ..licensing.presets import preset_commands
 from ..licensing.checks import KEY_PATTERN
-from ..licensing.probes import default_allowed_roots, service_executable_roots
+from ..licensing.probes import default_allowed_roots
 from ..monitoring import (
     PNP_COLLECTOR_KEY,
     ComputingProfileReporter,
@@ -75,6 +76,7 @@ from .lock import ProcessLock
 from .state import RunnerLifecycleState, RuntimeState, RuntimeStateStore
 
 MAX_LICENSE_REPORT_BYTES = 262_144
+SERVER_TIME_MAX_AGE_S = 60.0  # older: ask the backend again before a command is checked
 CLOCK_SKEW_WARN_SECONDS = 60.0
 CLOCK_SKEW_CRITICAL_SECONDS = 240.0
 
@@ -195,6 +197,7 @@ class AgentRunner:
         self._pinned_keys = PinnedCommandKeys(self._commands_dir, logger=self._logger)
         self._command_executor: Optional[CommandExecutor] = None
         self._clock_skew: Optional[float] = None
+        self._server_time: Optional[tuple[float, float]] = None  # (backend time, monotonic) at the last probe
 
         self._stop_event = threading.Event()
         self._reload_event = threading.Event()
@@ -338,9 +341,7 @@ class AgentRunner:
                 self._logger.warning(
                     "[Runner] %s is not enrolled. Run `labmango-agent enroll --url <url> --agent-uid <uuid>`%s.",
                     "The service" if self._config.is_service else "Computer",
-                    " as administrator, or `labmango-agent service adopt --url <url>` on a computer enrolled earlier"
-                    if self._config.is_service
-                    else "",
+                    " as administrator" if self._config.is_service else "",
                 )
             self._persist_state(state=RunnerLifecycleState.NOT_ENROLLED)
             return False
@@ -437,6 +438,7 @@ class AgentRunner:
             )
         skew = compute_clock_skew_seconds(info.server_time, now=self._clock())
         self._clock_skew = skew
+        self._server_time = None if skew is None else (self._clock() - skew, self._monotonic())
         if skew is not None:
             abs_skew = abs(skew)
             if abs_skew >= CLOCK_SKEW_CRITICAL_SECONDS:
@@ -496,6 +498,8 @@ class AgentRunner:
             return False, delay, 0, str(error)
 
         self._heartbeat_tracker.record_success()
+        if not self._capabilities:
+            self._probe_backend_info()  # the one at start failed
         sent = self._outbox.flush(self._client)
         self._flush_license_reports()
         self._run_commands(heartbeat.pending_commands)
@@ -510,11 +514,13 @@ class AgentRunner:
         return True, next_delay, sent, None
 
     def _server_now(self) -> Optional[datetime]:
-        """Local time corrected to the backend clock; None when the offset is unknown or over 60 s (design T5)."""
+        """The backend's clock; None when the offset is unknown or over 60 s (design T5). Counted on from the last
+        probe with the monotonic clock, so setting this computer's clock back does not revive an expired command."""
         skew = self._clock_skew
-        if skew is None or abs(skew) > MAX_CLOCK_SKEW_SECONDS:
+        if self._server_time is None or skew is None or abs(skew) > MAX_CLOCK_SKEW_SECONDS:
             return None
-        return datetime.fromtimestamp(self._clock() - skew, tz=timezone.utc)
+        server, at = self._server_time
+        return datetime.fromtimestamp(server + (self._monotonic() - at), tz=timezone.utc)
 
     def _ensure_command_keys(self) -> None:
         """Pin the backend's command keys once, and only over verified TLS (design D2). Never replaces a pin."""
@@ -535,19 +541,19 @@ class AgentRunner:
     def _run_commands(self, pending: int) -> int:
         """Finish a command left from before a restart, then claim and run pending ones. Returns handled count."""
         executor = self._command_executor
-        if not self._commands_enabled or executor is None or CAPABILITY_COMMANDS not in self._capabilities:
+        if not self._commands_enabled or executor is None:
             return 0
         try:
-            finished = executor.resume()
+            finished = executor.resume()  # also when the backend offers no commands any more
             if finished is not None:
                 self._persist_state(last_command_id=finished.command_id, last_command_status=finished.status)
             checkpoint = executor.load_checkpoint()
-            if pending <= 0 and checkpoint is None:
+            if CAPABILITY_COMMANDS not in self._capabilities or (pending <= 0 and checkpoint is None):
                 return 0
             if pending <= 0 and checkpoint.phase != "acking":
                 return 0
             self._ensure_command_keys()
-            if self._server_now() is None:
+            if self._server_now() is None or self._monotonic() - self._server_time[1] > SERVER_TIME_MAX_AGE_S:
                 self._probe_backend_info()  # refresh the clock offset before deciding on expiry
             handled = 0
             for envelope in self._client.claim_commands() if self._client is not None else []:
@@ -664,7 +670,7 @@ class AgentRunner:
             allowed_roots=default_allowed_roots(),
             trusted_paths=frozenset(preset_executables()),
             allow_configured_paths=bool(verify),
-            executable_roots=service_executable_roots() if self._config.is_service else None,
+            fixed_commands=preset_commands() if self._config.is_service else None,
         )
 
     def _run_license_checks(self) -> tuple[int, float]:

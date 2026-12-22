@@ -262,3 +262,40 @@ def test_restart_failure_is_reported(monkeypatch):
 def test_default_warning_text():
     assert os_hooks.notify_text("", 30) == "Lab Mango: IT restarts this computer in 30 seconds. Save your work."
     assert len(os_hooks.notify_text("x" * 900, 30)) == 200
+
+
+def test_commands_work_when_the_first_info_request_failed(tmp_path):
+    session = (
+        FakeSession()
+        .queue(503, None)
+        .queue(200, {"data": {"status": "ok", "pending_commands": 1}})
+        .queue(200, info("commands_v1"))
+        .queue(200, {"data": KEYS})
+        .queue(200, {"data": []})
+    )
+    _runner(_store(tmp_path), session, []).run_once()
+    assert ("POST", "/agent/commands/actions/claim") in _paths(session)
+
+
+def test_an_expired_command_stays_expired_when_the_computers_clock_is_set_back(tmp_path):
+    raw = _envelope()
+    session = FakeSession().queue(200, info("commands_v1"))
+    restarts: list = []
+    runner = _runner(_store(tmp_path), session, restarts)
+    elapsed = [0.0]
+    runner._monotonic = lambda: elapsed[0]
+    assert runner.reload_identity()
+    runner._probe_backend_info()
+    elapsed[0] = 3600.0  # an hour later the backend cannot be asked for the time, and the wall clock still says 10:00
+    session.queue(200, {"data": KEYS}).queue(503, None).queue(200, {"data": [raw]})
+    runner._run_commands(1)
+    assert restarts == []
+    assert [body["result_code"] for body in _reports(session)] == ["expired"]
+
+
+def test_text_is_sent_as_utf8_and_not_escaped(tmp_path):
+    session = FakeSession().queue(200, {"data": {}})
+    client = AgentApiClient("https://backend.example", session=session)
+    client.request("POST", "/x", json_body={"stdout": "漢" * 10 + "\ud800"}, signed=False)
+    assert json.loads(session.sent[0].body) == {"stdout": "漢" * 10 + "?"}
+    assert len(session.sent[0].body) < 60

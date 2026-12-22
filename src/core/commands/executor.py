@@ -52,6 +52,15 @@ from .os_hooks import ActionResult, notify_text
 
 CHECKPOINT_FILE = "command_checkpoint.json"
 JOURNAL_FILE = "command_journal.json"
+_UNSIGNED_REASONS = frozenset(
+    {
+        RejectReason.MALFORMED,
+        RejectReason.UNSUPPORTED_VERSION,
+        RejectReason.NO_PINNED_KEY,
+        RejectReason.UNKNOWN_KEY,
+        RejectReason.BAD_SIGNATURE,
+    }
+)
 JOURNAL_RETENTION = timedelta(minutes=60)
 RESTART_GRACE = timedelta(minutes=5)
 LOGOFF_GRACE = timedelta(minutes=2)  # longer than one heartbeat cycle, the slowest regular retry
@@ -210,7 +219,7 @@ class CommandExecutor:
         try:
             envelope = CommandEnvelope.parse(raw)
         except CommandRejected as rejection:
-            return self._reject(command_id, rejection)
+            return self._reject(command_id, rejection, verified=False)
 
         entry = self._journal().get(envelope.command_id)
         checkpoint = self.load_checkpoint()
@@ -234,7 +243,7 @@ class CommandExecutor:
         except CommandRejected as rejection:
             if resuming_ack:
                 self._clear_checkpoint(envelope.command_id)
-            return self._reject(envelope.command_id, rejection)
+            return self._reject(envelope.command_id, rejection, verified=rejection.reason not in _UNSIGNED_REASONS)
 
         if not resuming_ack:
             pre_boot = self._boot_time()
@@ -415,11 +424,14 @@ class CommandExecutor:
         except Exception as error:
             return {"status": "failed", "result_code": "logoff_failed", "detail": type(error).__name__}
 
-    def _reject(self, command_id: str, rejection: CommandRejected) -> CommandOutcome:
+    def _reject(self, command_id: str, rejection: CommandRejected, *, verified: bool) -> CommandOutcome:
+        """Only a command whose signature verified is remembered: otherwise a forged envelope could use up a real
+        command's ID and keep it from running."""
         self._log("warning", "[Commands] Refused command %s: %s", command_id or "?", rejection.reason)
         if not command_id:
             return CommandOutcome("", "rejected_by_agent", rejection.reason, rejection.detail)
-        self._record(command_id, Phase.DONE, "rejected_by_agent", rejection.reason)
+        if verified:
+            self._record(command_id, Phase.DONE, "rejected_by_agent", rejection.reason)
         self._send_quietly(command_id, "rejected_by_agent", result_code=rejection.reason, detail=rejection.detail)
         return CommandOutcome(command_id, "rejected_by_agent", rejection.reason, rejection.detail)
 

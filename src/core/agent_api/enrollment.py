@@ -12,12 +12,11 @@ The grant is never written to disk or logs.
 
 from __future__ import annotations
 
-import uuid
 from typing import Callable, Optional
 
 from . import errors
 from .client import AgentApiClient
-from .identity import AgentIdentity, IdentityState, IdentityStore
+from .identity import AgentIdentity, IdentityState, IdentityStore, canonical_agent_uid
 from .signing import AgentKey, enrollment_message
 
 GRANT_PREFIX = "eg_"
@@ -26,14 +25,6 @@ REQUIRED_CAPABILITIES = ("enrollment", "request_signature_v1")
 
 class AlreadyEnrolled(errors.AgentApiError):
     """This computer already holds an enrolled identity; unenroll first."""
-
-
-def canonical_agent_uid(value: str) -> str:
-    """The backend compares the header to ``str(UUID(...))``: lowercase, hyphenated."""
-    try:
-        return str(uuid.UUID(str(value).strip()))
-    except (ValueError, AttributeError) as error:
-        raise ValueError("Agent UID must be a UUID.") from error
 
 
 def enroll(
@@ -72,7 +63,7 @@ def enroll(
                 raise AlreadyEnrolled("This computer is already enrolled as this agent.", code="already_enrolled")
             raise AlreadyEnrolled(
                 f"This computer is enrolled as agent {existing.agent_uid} on {existing.backend_key}; unenroll first.",
-                code="already_enrolled",
+                code="enrolled_as_another",
             )
         if existing is not None and existing.agent_uid == agent_uid and existing.backend_key == info.backend_key:
             key = store.load_key(existing)  # resume an interrupted enrollment with the same key

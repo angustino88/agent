@@ -333,3 +333,13 @@ def test_clearing_one_command_leaves_another_ones_checkpoint(executor):
     kept = executor.load_checkpoint()
     executor._clear_checkpoint("some-other-command")
     assert executor.load_checkpoint() == kept
+
+
+def test_a_forged_envelope_does_not_use_up_the_real_commands_id(executor, world):
+    raw = make_envelope(issued=T0)
+    raw.pop("_key", None)
+    for forged in ({**raw, "sig": "A" * 86}, {**raw, "key_id": "other"}, {**raw, "v": 9}, {**raw, "params": "x"}):
+        assert executor.handle(forged).status == "rejected_by_agent"
+    assert world.restarts == []
+    assert executor.handle(raw).status == Phase.RESTARTING
+    assert len(world.restarts) == 1

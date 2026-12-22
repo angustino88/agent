@@ -54,6 +54,7 @@ PATH_BOOKING_COMPLETE = "/agent/bookings/actions/complete"
 PATH_BOOKING_EXTEND = "/agent/bookings/actions/extend"
 PATH_LICENSE_CHECKS = "/agent/license-checks"
 PATH_USER_ACCESS = "/agent/users/actions/check-access"
+PATH_APP_KEY = "/agent/app-key"
 PATH_COMMANDS_CLAIM = "/agent/commands/actions/claim"
 PATH_COMMAND_KEYS = "/agent/command-keys"
 CAPABILITY_COMPUTING_PROFILE = "computing_profile"
@@ -225,7 +226,12 @@ class AgentApiClient:
         timeout: Optional[float] = None,
     ) -> ApiResult:
         method = method.upper()
-        body = b"" if json_body is None else json.dumps(json_body, separators=(",", ":")).encode("utf-8")
+        # UTF-8 as is: escaping (\uXXXX) would double or triple text that was already cut to the size limit.
+        body = (
+            b""
+            if json_body is None
+            else json.dumps(json_body, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "replace")
+        )
         with self._lock:
             base_url = self._base_url
             verify = self._verify
@@ -443,6 +449,10 @@ class AgentApiClient:
             ).data
             or {}
         )
+
+    def set_app_key(self, public_key: str) -> dict:
+        """Register the key the desktop app signs with; it cannot claim or report commands."""
+        return self.request("PUT", PATH_APP_KEY, json_body={"public_key": public_key}).data or {}
 
     def get_command_keys(self) -> list[dict]:
         """Public keys that sign this backend's commands. Pin them only over a verified TLS connection."""

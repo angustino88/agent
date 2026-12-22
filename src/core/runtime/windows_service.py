@@ -64,6 +64,8 @@ def run_windows_service(*, agent_version: str = "0.0.0") -> int:
                     agent_version=agent_version,
                     log_file=str(log_file) if log_file else None,
                     is_service=True,
+                    # Only the desktop app sees who uses the computer; "free" from here would overwrite it.
+                    enable_activity_reporting=False,
                 ),
                 logger=logger,
             )

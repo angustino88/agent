@@ -45,6 +45,14 @@ def is_protected_program(path: str | Path) -> bool:
     )
 
 
+def is_link_free(folder: str | Path, *, below: str | Path) -> bool:
+    """Whether no folder from ``below`` down to ``folder`` is a link or junction. An administrator must not write
+    through one that a user has put into a folder users can write."""
+    folder, below = os.path.abspath(folder), os.path.abspath(below)
+    expected = os.path.normpath(os.path.join(os.path.realpath(below), os.path.relpath(folder, below)))
+    return os.path.normcase(os.path.realpath(folder)) == os.path.normcase(expected)
+
+
 def service_home(app_name: str = "LabMango") -> Path:
     """State folder of the Windows service: its identity, key, pinned command keys, checkpoints and logs.
 
@@ -56,4 +64,4 @@ def service_home(app_name: str = "LabMango") -> Path:
     return Path(system_directory()) / "config" / "systemprofile" / "AppData" / "Local" / app_name / "agent"
 
 
-__all__ = ["is_elevated", "is_protected_program", "service_home", "system_directory", "system_tool"]
+__all__ = ["is_elevated", "is_link_free", "is_protected_program", "service_home", "system_directory", "system_tool"]

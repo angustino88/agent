@@ -15,7 +15,7 @@ $ErrorActionPreference = 'Stop'
 #   /AgentUid:<uuid>      Optional unattended enrollment agent UID
 #   /Grant:<eg_...>       Optional one-time grant (prefer $env:LABMANGO_AGENT_GRANT)
 #   /CaBundle:<path>      Optional custom CA bundle for enrollment
-#   /AllowCustomServicePath  Accept a Service install outside Program Files (the folder must not be user-writable)
+#   /AllowCustomPath      Accept an install outside Program Files (no user may be able to write to the folder)
 #   /Insecure             Allow http:// / skip TLS verification during enrollment
 # ============================================================================
 
@@ -26,33 +26,37 @@ $serviceName    = '{{SERVICE_NAME}}'
 $zipFileName    = '{{ZIP_NAME}}'
 $expectedSha256 = '{{ZIP_SHA256}}'
 
-$programDataDir = Join-Path $Env:ProgramData $appName
-$manifestPath   = Join-Path $programDataDir 'install_manifest.json'
+# What an earlier install recorded. Only administrators can write below HKLM\SOFTWARE; anyone can create files in
+# ProgramData, so the install_manifest.json that earlier versions kept there is not read.
+$registryPath = "HKLM:\SOFTWARE\$appName\Agent"
+$recorded = Get-ItemProperty -Path $registryPath -ErrorAction SilentlyContinue
+if (-not $recorded -and (Test-Path (Join-Path $Env:ProgramData "$appName\install_manifest.json"))) {
+    Write-Warning "An earlier version is installed. If it used /InstallPath or /Mode, pass them again this once."
+}
 
-# Load previous install manifest if upgrading so custom InstallPath/Mode persist
-$prevManifest = $null
-if (Test-Path $manifestPath) {
-    try {
-        $prevManifest = Get-Content -Path $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    } catch {
-        Write-Warning "Could not parse previous install manifest at ${manifestPath}: $_"
-    }
+$system32 = [Environment]::GetFolderPath('System')
+
+# The program has no console of its own, so PowerShell would neither wait for it nor get its exit code from "&".
+function Invoke-Agent([string[]]$Arguments) {
+    $quoted = $Arguments | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }
+    $process = Start-Process -FilePath $exePath -ArgumentList $quoted -NoNewWindow -Wait -PassThru
+    return $process.ExitCode
 }
 
 $pp = Get-PackageParameters
 
 $installPath = if ($pp.InstallPath) {
     $pp.InstallPath.Trim().TrimEnd('\')
-} elseif ($prevManifest -and $prevManifest.installPath) {
-    [string]$prevManifest.installPath
+} elseif ($recorded -and $recorded.InstallPath) {
+    [string]$recorded.InstallPath
 } else {
     Join-Path $Env:ProgramFiles $appName
 }
 
 $mode = if ($pp.Mode) {
     $pp.Mode.Trim()
-} elseif ($prevManifest -and $prevManifest.mode) {
-    [string]$prevManifest.mode
+} elseif ($recorded -and $recorded.Mode) {
+    [string]$recorded.Mode
 } else {
     'Desktop'
 }
@@ -64,17 +68,16 @@ if (-not $matchedMode) {
 }
 $mode = $matchedMode
 
-# The service runs this folder's program as SYSTEM. Users cannot write below Program Files; anywhere else (also a
-# path remembered in the manifest) the administrator has to vouch for it.
-if ($mode -ieq 'Service' -or $mode -ieq 'Both') {
-    $fullInstallPath = [System.IO.Path]::GetFullPath($installPath)
-    $protectedRoots = @($Env:ProgramFiles, ${Env:ProgramFiles(x86)}, $Env:ProgramW6432) | Where-Object { $_ }
-    $isProtected = $protectedRoots | Where-Object {
-        $fullInstallPath.StartsWith($_.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
-    }
-    if (-not $isProtected -and -not [bool]$pp.AllowCustomServicePath) {
-        throw "Refusing to install the service in ${fullInstallPath}: only Program Files is protected from users. Use the default path, or pass /AllowCustomServicePath if no user can write there."
-    }
+# The service runs this folder's program as SYSTEM, and the desktop app starts it with the highest rights of whoever
+# signs in. Users cannot write below Program Files; anywhere else the administrator has to vouch for it.
+$installPath = [System.IO.Path]::GetFullPath($installPath).TrimEnd('\')
+$protectedRoots = @($Env:ProgramFiles, ${Env:ProgramFiles(x86)}, $Env:ProgramW6432) | Where-Object { $_ }
+$isProtected = [bool]($protectedRoots | Where-Object {
+    $installPath.StartsWith($_.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
+})
+$wasAllowed = $recorded -and ($recorded.InstallPath -ieq $installPath)  # an administrator allowed it earlier
+if (-not $isProtected -and -not $wasAllowed -and -not [bool]$pp.AllowCustomPath) {
+    throw "Refusing to install in ${installPath}: only Program Files is protected from users. Use the default path, or pass /AllowCustomPath if no user can write there."
 }
 
 $startAfter          = [bool]$pp.Start
@@ -124,13 +127,17 @@ if ($runningProcs.Count -gt 0) {
 # ------------------------------
 # 3. Stage extraction & swap cleanly
 # ------------------------------
-$stageDir = Join-Path ([System.IO.Path]::GetTempPath()) "${appName}_stage_$([Guid]::NewGuid().ToString('N').Substring(0,8))"
+# Below Program Files, not in TEMP: nobody can change the files between extracting and copying.
+$stageDir = Join-Path $Env:ProgramFiles "${appName}_stage_$([Guid]::NewGuid().ToString('N').Substring(0,8))"
 try {
     New-Item -Path $stageDir -ItemType Directory -Force | Out-Null
     Write-Host "Extracting $zipFileName..."
     Expand-Archive -Path $zipPath -DestinationPath $stageDir -Force
 
     if ((Test-Path $installPath) -and -not $keepExisting) {
+        if ((Get-ChildItem -Path $installPath -Force | Select-Object -First 1) -and -not (Test-Path $exePath)) {
+            throw "$installPath holds other files and no $appName.exe; choose an empty folder."
+        }
         Write-Host "Replacing existing installation in $installPath (preserving %PROGRAMDATA%\$appName\agent)..." -ForegroundColor Yellow
         Remove-Item -Path $installPath -Recurse -Force
     }
@@ -193,17 +200,7 @@ if ($createDesktopLink) {
 # ------------------------------
 # 6. Optional unattended enrollment (never logs or persists grant)
 # ------------------------------
-# A computer enrolled before the service had its own folder keeps its identity: the service adopts it from the
-# server given here (exit code 4: the service is already enrolled).
-$serviceEnrolled = $false
-if ($pp.EnrollUrl -and -not $pp.Insecure -and ($mode -ieq 'Service' -or $mode -ieq 'Both')) {
-    $adoptArgs = @('service', 'adopt', '--url', $pp.EnrollUrl)
-    if ($pp.AgentUid) { $adoptArgs += @('--agent-uid', $pp.AgentUid) }
-    if ($pp.CaBundle) { $adoptArgs += @('--ca-bundle', $pp.CaBundle) }
-    & $exePath @adoptArgs
-    $serviceEnrolled = ($LASTEXITCODE -eq 0) -or ($LASTEXITCODE -eq 4)
-}
-if (-not $serviceEnrolled -and $pp.EnrollUrl -and $pp.AgentUid) {
+if ($pp.EnrollUrl -and $pp.AgentUid) {
     $grantValue = if ($pp.Grant) { $pp.Grant } else { $Env:LABMANGO_AGENT_GRANT }
     if (-not $grantValue) {
         throw "Enrollment requested (/EnrollUrl and /AgentUid) but neither /Grant nor LABMANGO_AGENT_GRANT was provided."
@@ -216,8 +213,7 @@ if (-not $serviceEnrolled -and $pp.EnrollUrl -and $pp.AgentUid) {
     $prevGrantEnv = $Env:LABMANGO_AGENT_GRANT
     try {
         $Env:LABMANGO_AGENT_GRANT = $grantValue
-        & $exePath @enrollArgs
-        $enrollRc = $LASTEXITCODE
+        $enrollRc = Invoke-Agent $enrollArgs
     } finally {
         $Env:LABMANGO_AGENT_GRANT = $prevGrantEnv
         $grantValue = $null
@@ -225,8 +221,8 @@ if (-not $serviceEnrolled -and $pp.EnrollUrl -and $pp.AgentUid) {
 
     if ($enrollRc -eq 0) {
         Write-Host "Agent enrolled successfully." -ForegroundColor Green
-    } elseif ($enrollRc -eq 4) {
-        Write-Host "Agent is already enrolled (exit code 4); continuing." -ForegroundColor Yellow
+    } elseif ($enrollRc -eq 6) {
+        Write-Host "Already enrolled as agent $($pp.AgentUid); continuing." -ForegroundColor Yellow
     } else {
         throw "Agent enrollment failed with exit code $enrollRc."
     }
@@ -240,9 +236,10 @@ if (-not $skipSetup -and ($mode -ine 'None') -and (Test-Path $setupBat)) {
     $shouldStart = $startAfter -or $serviceWasRunning
     $setupArgs = "install --mode $($mode.ToLowerInvariant()) --quiet"
     if ($shouldStart) { $setupArgs += ' --start' }
+    if (-not $isProtected) { $setupArgs += ' --allow-custom-path' }
 
     Write-Host "Configuring host startup via setup.bat ($setupArgs)..." -ForegroundColor Cyan
-    $proc = Start-Process -FilePath 'cmd.exe' `
+    $proc = Start-Process -FilePath (Join-Path $system32 'cmd.exe') `
         -ArgumentList "/c `"`"$setupBat`" $setupArgs`"" `
         -WorkingDirectory $installPath `
         -NoNewWindow -Wait -PassThru
@@ -256,29 +253,19 @@ if (-not $skipSetup -and ($mode -ine 'None') -and (Test-Path $setupBat)) {
 }
 
 # ------------------------------
-# 8. Persist non-secret install manifest (used by upgrades and uninstall)
+# 8. Record path and mode for upgrades and uninstall
 # ------------------------------
-New-Item -Path $programDataDir -ItemType Directory -Force | Out-Null
-$manifest = [ordered]@{
-    packageId       = $packageName
-    appName         = $appName
-    appDisplayName  = $appDisplayName
-    version         = '{{VERSION}}'
-    serviceName     = $serviceName
-    installPath     = $installPath
-    mode            = $mode
-    startMenuLink   = if ($createStartMenuLink) { $startMenuPath } else { $null }
-    desktopLink     = if ($createDesktopLink) { $publicDesktopPath } else { $null }
-    installedAtUtc  = (Get-Date).ToUniversalTime().ToString('o')
-}
-$manifest | ConvertTo-Json -Depth 4 | Set-Content -Path $manifestPath -Encoding UTF8
+New-Item -Path $registryPath -Force | Out-Null
+Set-ItemProperty -Path $registryPath -Name 'InstallPath' -Value $installPath
+Set-ItemProperty -Path $registryPath -Name 'Mode' -Value $mode
+Set-ItemProperty -Path $registryPath -Name 'Version' -Value '{{VERSION}}'
 
 # ------------------------------
 # 9. Non-fatal post-install preflight summary
 # ------------------------------
 try {
     Write-Host "Running offline diagnostics (labmango-agent doctor --offline)..." -ForegroundColor DarkGray
-    & $exePath doctor --offline | Out-Host
+    $null = Invoke-Agent @('doctor', '--offline')
 } catch {
     Write-Warning "Post-install doctor check could not run: $_"
 }

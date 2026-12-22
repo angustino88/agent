@@ -24,15 +24,15 @@ LabMango unenroll [--yes]
 From source: `python src/main.py enroll ...` or `python src/agent_cli.py enroll ...`.
 The grant can also come from `LABMANGO_AGENT_GRANT` or a hidden prompt; it is never written to
 disk or logs. Exit codes follow lab-mango `docs/agent-platform/agent-cli.md`
-(0 ok, 2 grant, 3 proof, 4 conflict/already enrolled, 5 unreachable).
+(0 ok, 2 grant, 3 proof, 4 conflict or enrolled as another agent, 5 unreachable, 6 already enrolled as this agent).
 `--ca-bundle` sets a custom CA; `--insecure` allows `http://` and skips TLS checks (testing only).
 
 State lives in `%PROGRAMDATA%\LabMango\agent\` (override with `LABMANGO_AGENT_HOME`):
 `identity.json` (agent UID, server URL and backend key, no secrets) and the private key in the Windows
 Credential Manager via `keyring` (`os_keystore`); a `keys\` file is the `software` fallback.
 The Windows service has its own folder; see "The service's own folder" below.
-The key is per Windows user when it is in Credential Manager, so enroll as the user that runs
-the agent.
+Enrolled as administrator, the app gets a key of its own in `app_keys\`, which every user of the computer can read.
+Enrolled by a normal user, the key is in that user's Credential Manager and only their app can use it.
 
 ## TLS
 
@@ -144,7 +144,7 @@ check of its own, but runs nothing unless every check passes:
 
 Checked on real Windows by CI (`tests/commands/test_on_windows.py`): `cmd` and PowerShell quoting, Unicode, exit
 codes, timeout with tree kill, background programs, and that users cannot write to the service's folder. **Not yet
-run on a real computer:** the Windows service itself, enrollment and `service adopt`, restart, shutdown, the
+run on a real computer:** the Windows service itself, enrollment, restart, shutdown, the
 session calls (`logoff`, `lock`, the warning) and the service restart; those are covered by tests with fakes only.
 
 **Who runs commands.** Only the Windows service (`service run-windows-service`, SYSTEM) runs commands by
@@ -156,17 +156,19 @@ is set in its `RunnerConfig` (tests, development).
 key (a file, because SYSTEM cannot read an administrator's Credential Manager), pinned command keys, checkpoint,
 journal and logs. Only SYSTEM and administrators can write there or in any folder above it. The service never reads
 or writes `%PROGRAMDATA%\LabMango\agent`, which any user can change, and ignores `--home` and
-`LABMANGO_AGENT_HOME`. Nothing is moved over from the old place. For the same reason the service starts no license
-tool from ProgramData, and names Windows tools (`shutdown.exe`, `taskkill.exe`, `icacls.exe`, `sc.exe`) by full path.
+`LABMANGO_AGENT_HOME`. Nothing is moved over from the old place. The service starts
+no program the backend names: of the license checks it runs only the built-in ones (Vector License Client,
+`-listlicenses`), with their own arguments; others are reported as `path_not_allowed`. It names Windows tools (`shutdown.exe`, `taskkill.exe`, `icacls.exe`, `sc.exe`) by full path.
 
-- `enroll` run **as administrator** enrolls the service and gives the desktop app a copy of the identity. Run by a
+- `enroll` run **as administrator** enrolls the service and gives the desktop app its own key (`PUT /agent/app-key`), because
+  the app runs as whoever is signed in. The backend refuses that key on the command routes, so a user who reads it
+  cannot fetch commands or fake their results. `service connect-app` repeats this step. Run by a
   normal user it enrolls only the desktop app and says so.
-- **Computers enrolled before this change:** the service has no identity until an administrator runs
-  `labmango-agent service adopt --url <server-url> [--agent-uid <uuid>] [--ca-bundle <file>]`. Only the UID and key
-  are taken from the shared folder, and only if that server accepts them; the URL and TLS setting are the
-  administrator's. `choco upgrade` with `/EnrollUrl` runs it. Until then the service logs that it is not enrolled
-  and sends no heartbeat.
-- `status`, `doctor` and `unenroll` run as administrator look at the service; `unenroll` removes both copies.
+- **Computers enrolled before this change** are enrolled once more, as administrator, with a new grant from the web
+  app. The old key is not taken over: it was readable by users. Until then the service logs that it is not enrolled
+  and sends no heartbeat; the desktop app keeps working with the old key.
+- `status`, `doctor` and `unenroll` run as administrator look at the service; `unenroll` removes both identities.
+- The service sends no activity report: only the app sees who uses the computer.
 - Session logs the desktop app has not sent are sent by the desktop app only, no longer by the service.
 
 **Command keys** are pinned in `commands\command_keys.json` in the service's folder, for one backend, from the installer, from the
@@ -218,8 +220,8 @@ The agent supports GitHub-Actions-runner-style headless execution and OS service
 
 ```
 LabMango enroll --url <server-url> --agent-uid <uuid> [--grant eg_...] [--unattended]
-LabMango service install [--start] [--user]
-LabMango service adopt --url <server-url> [--agent-uid <uuid>] [--ca-bundle <file>]
+LabMango service install [--start] [--user] [--allow-custom-path]
+LabMango service connect-app
 LabMango service start | stop | restart | status [--json] | uninstall
 LabMango run [--once] [--json-logs] [--log-level INFO]
 LabMango status [--json]
