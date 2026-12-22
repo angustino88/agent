@@ -103,6 +103,16 @@ def test_an_upgrade_and_uninstall_find_an_allowed_custom_path(run, tmp_path):
     assert not custom.exists()
 
 
+def test_a_lab_pc_gets_the_app_and_the_service_and_an_upgrade_keeps_a_chosen_mode(run):
+    execute, _, _ = run
+    links = "NoDesktopShortcut=$true; NoStartMenuShortcut=$true"
+    fresh = execute("chocolateyinstall.ps1", links)
+    assert fresh.returncode == 0 and "mode=Both" in fresh.stdout, fresh.stdout + fresh.stderr
+    chosen = execute("chocolateyinstall.ps1", f"{links}; Mode='Desktop'")
+    assert "mode=Desktop" in chosen.stdout, chosen.stdout + chosen.stderr
+    assert "mode=Desktop" in execute("chocolateyinstall.ps1", links).stdout
+
+
 def test_other_folders_are_not_emptied(run, tmp_path):
     execute, _, _ = run
     other = tmp_path / "documents"

@@ -75,6 +75,7 @@ def test_generate_setup_file_produces_hardened_crlf_batch_script(tmp_path):
     assert '"-1"' in text
     assert '"uninstall"' in text
     assert '"--mode"' in text
+    assert 'set "MODE=both"' in text  # remote commands need the service
     assert '"--service"' in text
     assert '"--quiet"' in text
     assert "service install" in text

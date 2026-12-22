@@ -5,8 +5,8 @@ $ErrorActionPreference = 'Stop'
 #
 # Supported package parameters (--params "'/Key:Value ...'"):
 #   /InstallPath:<dir>    Target directory (default: C:\Program Files\{{APP_NAME}})
-#   /Mode:<mode>          Startup mode: Desktop (default) | Service | Both | None
-#   /Start                Start the Windows Service after install (Service/Both)
+#   /Mode:<mode>          Startup mode: Both (default) | Desktop | Service | None. An upgrade keeps the recorded one.
+#   /Start                Start the Windows Service after install (always done when the default mode is used)
 #   /NoDesktopShortcut    Do not create a Public Desktop shortcut
 #   /NoStartMenuShortcut  Do not create a Start Menu shortcut
 #   /NoSetup              Skip running _internal\setup.bat
@@ -63,8 +63,9 @@ $mode = if ($pp.Mode) {
     # An earlier version set this computer up; only administrators can create services and machine-wide startup entries.
     if ((Get-ItemProperty -Path $runKey -ErrorAction SilentlyContinue).$appName) { 'Both' } else { 'Service' }
 } else {
-    'Desktop'
+    'Both'  # the service for remote commands and work without a user, the desktop app for everything with a window
 }
+$isDefaultMode = -not ($pp.Mode -or ($recorded -and $recorded.Mode) -or $installedService)
 
 $validModes = @('Desktop', 'Service', 'Both', 'None')
 $matchedMode = $validModes | Where-Object { $_ -ieq $mode } | Select-Object -First 1
@@ -85,7 +86,8 @@ if (-not $isProtected -and -not $wasAllowed -and -not [bool]$pp.AllowCustomPath)
     throw "Refusing to install in ${installPath}: only Program Files is protected from users. Use the default path, or pass /AllowCustomPath if no user can write there."
 }
 
-$startAfter          = [bool]$pp.Start
+# A service that is not enrolled yet waits for it, so starting it early does no harm.
+$startAfter          = [bool]$pp.Start -or $isDefaultMode
 $createDesktopLink   = -not [bool]$pp.NoDesktopShortcut
 $createStartMenuLink = -not [bool]$pp.NoStartMenuShortcut
 $skipSetup           = [bool]$pp.NoSetup

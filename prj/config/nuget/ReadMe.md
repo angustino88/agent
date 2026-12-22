@@ -20,7 +20,10 @@ This folder contains the Chocolatey/NuGet package templates packed by
 
 ## Fleet Installation Examples
 
-### Standard desktop tray workstation (default)
+### Lab PC (default): desktop app and Windows service
+Without `/Mode` a new install sets up both and starts the service; it waits until the computer is enrolled. Remote
+commands need the service. An upgrade keeps the mode of the last install. A computer from before the mode was recorded
+gets both, or keeps what it has if the service is already installed. Use `/Mode:Desktop` for the tray app alone.
 ```powershell
 choco install labmango -y --source https://<artifactory>/artifactory/api/nuget/<repo>
 ```

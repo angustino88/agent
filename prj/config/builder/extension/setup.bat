@@ -12,7 +12,7 @@ REM    install              Configure auto-start / OS service (default)
 REM    uninstall, -1        Remove auto-start, scheduled task, and OS service
 REM
 REM  Options:
-REM    --mode <mode>        Startup mode: desktop (default) | service | both
+REM    --mode <mode>        Startup mode: both (default) | desktop | service
 REM    --service            Shorthand for --mode service
 REM    --start              Start the Windows service after install
 REM    --allow-custom-path  Accept a folder outside Program Files (no user may write to it)
@@ -36,7 +36,7 @@ REM Full paths: a bare name is looked for in the current folder first.
 set "SYS=%SystemRoot%\System32"
 
 set "ACTION=install"
-set "MODE=desktop"
+set "MODE=both"
 set "START_AFTER=0"
 set "SERVICE_ARGS="
 set "IS_PROTECTED=0"

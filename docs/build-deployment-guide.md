@@ -364,7 +364,9 @@ setup.bat install [--mode desktop|service|both] [--start] [--quiet]
 setup.bat uninstall [--quiet]      REM also accepts legacy `-1`
 ```
 
-- **Desktop mode (default)**: registers a UTF-8 Task Scheduler task (`LogonTrigger`,
+- **Both (default)**: the desktop app and the Windows service, as below. Remote commands need the service. Pass `--start`
+  to start it at once; otherwise it starts with the computer.
+- **Desktop mode (`--mode desktop`)**: registers a UTF-8 Task Scheduler task (`LogonTrigger`,
   `ConsoleConnect`, `RemoteConnect`, hourly watchdog with `IgnoreNew`, `PT0S` unlimited
   runtime, battery-safe) and a quoted machine-wide `HKLM\...\Run` entry (removing any legacy
   `HKCU` entry).
