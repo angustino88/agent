@@ -72,7 +72,7 @@ def as_user():
     import win32con
     import win32security
 
-    name, password = f"ci{uuid.uuid4().hex[:8]}", f"Aa1!{secrets.token_hex(12)}"
+    name, password = f"ci{uuid.uuid4().hex[:8]}", f"Aa1!{secrets.token_hex(5)}"
     subprocess.run(["net", "user", name, password, "/add"], check=True, capture_output=True)
     token = win32security.LogonUser(
         name, ".", password, win32con.LOGON32_LOGON_INTERACTIVE, win32con.LOGON32_PROVIDER_DEFAULT

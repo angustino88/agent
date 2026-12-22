@@ -58,6 +58,7 @@ class Program {
 LAUNCHER = """
 import sys
 sys.path.insert(0, {root!r})
+import pywintypes, win32file, win32net, win32security  # they look for their DLLs elsewhere in a built program
 sys.frozen, sys.executable = True, sys.argv[1]
 from src.agent_cli import main
 sys.exit(main(sys.argv[2:]))
