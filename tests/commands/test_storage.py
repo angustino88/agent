@@ -21,7 +21,7 @@ def test_the_service_home_lies_in_the_system_profile(monkeypatch):
     monkeypatch.setattr(winsys, "system_directory", lambda: "/win/System32")
     home = winsys.service_home()
     assert home.parts[-6:] == ("config", "systemprofile", "AppData", "Local", "LabMango", "agent")
-    assert str(home).startswith("/win/System32")
+    assert home.parts[-8:-6] == ("win", "System32")
 
 
 def test_environment_variables_do_not_move_the_service_home(monkeypatch, tmp_path):
@@ -35,9 +35,8 @@ def test_environment_variables_do_not_move_the_service_home(monkeypatch, tmp_pat
 
 
 def test_system_tools_are_named_in_full():
-    assert winsys.system_tool("sc.exe").endswith("System32/sc.exe") or winsys.system_tool("sc.exe").endswith(
-        "System32\\sc.exe"
-    )
+    tool = winsys.system_tool("sc.exe").replace("\\", "/").lower()
+    assert tool.endswith("windows/system32/sc.exe")
 
 
 def test_key_files_outside_the_commands_folder_are_ignored(tmp_path):
