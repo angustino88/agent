@@ -151,8 +151,9 @@ REM ============================================================================
 echo [INFO] Configuring %APP_DISPLAY_NAME% v%APP_VERSION% (action=install, mode=%MODE%)
 echo [INFO] Executable: %EXEC_FILE%
 
+REM Inside a block, paths without quotes need !...!: the bracket in "Program Files (x86)" would end the block.
 if not exist "%EXEC_FILE%" (
-    echo [ERROR] Executable not found: %EXEC_FILE%
+    echo [ERROR] Executable not found: !EXEC_FILE!
     set "EXIT_CODE=1"
     goto :finish
 )
@@ -316,14 +317,14 @@ echo   ^</Settings^>
 echo   ^<Actions Context="Author"^>
 echo     ^<Exec^>
 echo       ^<Command^>"%EXEC_FILE%"^</Command^>
-echo       ^<WorkingDirectory^>%APP_ROOT%^</WorkingDirectory^>
+echo       ^<WorkingDirectory^>!APP_ROOT!^</WorkingDirectory^>
 echo     ^</Exec^>
 echo   ^</Actions^>
 echo ^</Task^>
 ) > "%XML_FILE%"
 
 if not exist "%XML_FILE%" (
-    echo [ERROR] Failed to write temporary Task Scheduler XML: %XML_FILE%
+    echo [ERROR] Failed to write temporary Task Scheduler XML: !XML_FILE!
     exit /b 1
 )
 
