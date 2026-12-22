@@ -301,7 +301,7 @@ def test_setup_refuses_a_folder_users_can_change(unpacked, mode):
 
 def test_a_program_that_crashes_is_not_reported_as_installed(unpacked):
     done = setup(unpacked, "install", CI_CRASH_ON="install")
-    assert done.returncode == 1 and "service installation failed" in done.stdout, done.stdout + done.stderr
+    assert done.returncode == 1 and "Service installation failed" in done.stdout, done.stdout + done.stderr
     assert execute_quietly("schtasks", "/query", "/tn", APP).returncode != 0  # the service comes first
 
 

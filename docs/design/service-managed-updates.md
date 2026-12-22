@@ -153,7 +153,7 @@ remote commands is reused. The web app already shows each agent's version, which
 | A user swaps files between check and install | The folders are writable only for SYSTEM and administrators, from creation on. |
 | A ZIP with paths outside its folder, or a huge ZIP | Paths are refused before unpacking; limits on size and number of files. |
 | The release key is stolen | **The remaining big risk.** The attacker still needs the gateway or the network. Keep the key out of git, sign only in the release workflow, plan its rotation. |
-| Program folder outside `Program Files`, such as `C:\pacman\LabMango` | Setup has locked it already (`src/core/program_folder.py`); the update folder beside it gets the same rights. |
+| Program folder outside `Program Files`, such as `C:\pacman\LabMango` | The package has locked it already (`src/core/program_folder.py`); the update folder beside it gets the same rights. |
 
 ## 9. Tests
 

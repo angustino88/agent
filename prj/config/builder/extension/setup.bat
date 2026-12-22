@@ -193,7 +193,7 @@ REM 1. Stop and uninstall Windows Service if present
 if not errorlevel 1 (
     echo [INFO] Stopping and removing Windows Service "%SERVICE_NAME%"...
     if exist "%EXEC_FILE%" (
-        "%EXEC_FILE%" service uninstall
+        "%EXEC_FILE%" service uninstall --service-name "%SERVICE_NAME%"
     ) else (
         "%SYS%\sc.exe" stop "%SERVICE_NAME%" >nul 2>&1
         "%SYS%\sc.exe" delete "%SERVICE_NAME%" >nul 2>&1

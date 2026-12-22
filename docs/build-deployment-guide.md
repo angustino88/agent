@@ -373,17 +373,27 @@ setup.bat uninstall [--quiet]      REM also accepts legacy `-1`
 - **Service mode (`--mode service` / `--service`)**: installs the native `LabMangoAgent`
   Windows Service with automatic SCM crash recovery (`LabMango.exe service install [--start]`).
 
-The program may be in any folder on a local disk, for example `C:\pacman\LabMango`. The service runs as SYSTEM, so outside
-Program Files `service install` makes the place safe (`src/core/program_folder.py`):
+The program may be in any folder on a local disk, for example `C:\pacman\LabMango`. The service runs it as SYSTEM and
+administrators run it too, so no user may be able to change it, in any mode (`src/core/program_folder.py`).
 
-- Only administrators can change the program folder; users can read and start the program.
+**The package** (10.2) makes the place safe before any file goes there. It unpacks below Program Files, and the program
+there prepares the folder:
+
+- It creates the program folder so that only administrators can change it; users can read and start the program.
 - Users can no longer rename or delete the folders above it (`C:\pacman`). They can still add, change and remove other
   tools there. This stays after an uninstall.
-- It stops, with the reason, if users have full control of a folder above, if the folder is a link or on a network
-  drive, or if it also holds other programs. The desktop app is set up then, the service is not.
+- It stops, with the reason and before copying anything, if
+  - a folder above belongs to an account that is not an administrator, or users have full control of it;
+  - a running program could still replace a folder above (restart the computer and try again);
+  - the path is a link, a substituted or network drive, or contains `& ! % ^`;
+  - the program folder holds other files, or users can change it. It is not locked afterwards, because a user may
+    already have put something in: remove the folder and install again.
 
-A tool such as pacman therefore needs administrator rights to update or remove LabMango. `--allow-custom-path` skips all
-this; use it only if you have locked the folder yourself. Desktop mode alone locks nothing.
+**`setup.bat` from an unpacked ZIP** changes no rights. It stops with exit code 4 unless the program is already in a safe
+place, such as `C:\Program Files\LabMango`. Use the package for every other folder.
+
+A tool such as pacman therefore needs administrator rights to update or remove LabMango. The service from source, for
+development only, needs `service install --allow-unsafe-folder`.
 
 Setup stops with exit code 3 if LabMango is already set up from another folder; uninstall that copy first.
 

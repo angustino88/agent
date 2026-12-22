@@ -179,8 +179,8 @@ no program the backend names: of the license checks it runs only the built-in on
   an identity from the shared folder it runs only the built-in license checks.
 - While the service sends heartbeats, the backend refuses the app's device list, computer details and built-in license
   results (`403 reported_by_service`); the app drops them quietly.
-- The desktop app runs with normal rights, also for an administrator. Where the service is installed, users cannot
-  change the program folder, so the app does not update itself there; an administrator installs new versions.
+- The desktop app runs with normal rights, also for an administrator. Setup accepts only a program folder users
+  cannot change, so the app does not update itself there; an administrator installs new versions.
 - The service sends no activity report: only the app sees who uses the computer.
 - Session logs the desktop app has not sent are sent by the desktop app only, no longer by the service.
 
@@ -233,7 +233,7 @@ The agent supports GitHub-Actions-runner-style headless execution and OS service
 
 ```
 LabMango enroll --url <server-url> --agent-uid <uuid> [--grant eg_...] [--unattended]
-LabMango service install [--start] [--user] [--allow-custom-path]
+LabMango service install [--start] [--user] [--allow-unsafe-folder]
 LabMango service connect-app
 LabMango service start | stop | restart | status [--json] | uninstall
 LabMango run [--once] [--json-logs] [--log-level INFO]

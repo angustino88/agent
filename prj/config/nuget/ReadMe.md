@@ -40,8 +40,9 @@ The install warns when the service is enrolled but the desktop app got no key; r
 as administrator then.
 
 ### Custom install path, both tray + service, no desktop shortcut
-Any folder on a local disk works. The service runs its program as SYSTEM, so the install locks the folder: users can start
-the program but not change it. See `docs/build-deployment-guide.md`, 10.1, for the folders above it and for what is refused.
+Any folder of its own on a local disk works. The install creates it so that users can start the program but not change
+it, in every mode. See `docs/build-deployment-guide.md`, 10.1, for the folders above it and for what is refused. To move
+LabMango to another folder, uninstall it first.
 ```powershell
 choco install labmango -y `
   --params "'/InstallPath:C:\pacman\LabMango /NoDesktopShortcut'"
