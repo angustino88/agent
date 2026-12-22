@@ -63,8 +63,10 @@ def run(tmp_path):
             env={name: value for name, value in os.environ.items() if name.upper() != "PSMODULEPATH"},
         )
 
+    key = r"HKLM\SOFTWARE\LabMangoCiTest"
+    assert subprocess.run(["reg", "query", key], capture_output=True).returncode != 0, "left by an earlier test"
     yield execute, programs / "LabMangoCiTest", data / "LabMangoCiTest"
-    subprocess.run(["reg", "delete", r"HKLM\\SOFTWARE\\LabMangoCiTest", "/f"], capture_output=True)
+    subprocess.run(["reg", "delete", key, "/f"], capture_output=True)
 
 
 QUIET = "Mode='None'; NoDesktopShortcut=$true; NoStartMenuShortcut=$true"
