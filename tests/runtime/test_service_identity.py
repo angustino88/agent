@@ -259,7 +259,7 @@ def test_enrolled_as_this_agent_and_as_another_have_their_own_exit_codes(stores,
     assert agent_cli.main(["enroll", "--url", URL, "--agent-uid", asked, "--grant", "eg_x"]) == code
 
 
-def test_the_service_is_not_installed_from_a_folder_users_can_write(stores, monkeypatch, capsys):
+def test_the_service_is_not_installed_from_a_folder_that_cannot_be_locked(stores, monkeypatch, capsys):
     calls = []
 
     class Backend:
@@ -268,11 +268,18 @@ def test_the_service_is_not_installed_from_a_folder_users_can_write(stores, monk
             return SimpleNamespace(service_name="LabMangoAgent", platform="windows", state="stopped")
 
     monkeypatch.setattr(agent_cli, "get_service_backend", lambda **kwargs: Backend())
-    monkeypatch.setattr(agent_cli, "_is_protected_install", lambda: False)
+    monkeypatch.setattr(agent_cli.sys, "frozen", True, raising=False)
+
+    def refuse(folder):
+        raise agent_cli.ProgramFolderError("Users have full control of it.")
+
+    monkeypatch.setattr(agent_cli, "protect_program_folder", refuse)
     assert agent_cli.main(["service", "install"]) == agent_cli.EXIT_ERROR
-    assert calls == [] and "outside Program Files" in capsys.readouterr().err
+    assert calls == [] and "Users have full control" in capsys.readouterr().err
     assert agent_cli.main(["service", "install", "--allow-custom-path"]) == agent_cli.EXIT_OK
-    assert calls == [False]
+    monkeypatch.setattr(agent_cli, "protect_program_folder", lambda folder: ["Locked."])
+    assert agent_cli.main(["service", "install"]) == agent_cli.EXIT_OK
+    assert calls == [False, False] and "Locked." in capsys.readouterr().out
 
 
 def test_a_normal_user_enrolls_only_the_app(stores, monkeypatch, capsys):

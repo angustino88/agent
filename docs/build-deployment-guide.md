@@ -373,8 +373,19 @@ setup.bat uninstall [--quiet]      REM also accepts legacy `-1`
 - **Service mode (`--mode service` / `--service`)**: installs the native `LabMangoAgent`
   Windows Service with automatic SCM crash recovery (`LabMango.exe service install [--start]`).
 
-Every mode refuses a program folder outside Program Files, because the app runs with the rights of whoever signs in
-and the service as SYSTEM. `--allow-custom-path` accepts a folder that no user can write to.
+The program may be in any folder on a local disk, for example `C:\pacman\LabMango`. The service runs as SYSTEM, so outside
+Program Files `service install` makes the place safe (`src/core/program_folder.py`):
+
+- Only administrators can change the program folder; users can read and start the program.
+- Users can no longer rename or delete the folders above it (`C:\pacman`). They can still add, change and remove other
+  tools there. This stays after an uninstall.
+- It stops, with the reason, if users have full control of a folder above, if the folder is a link or on a network
+  drive, or if it also holds other programs. The desktop app is set up then, the service is not.
+
+A tool such as pacman therefore needs administrator rights to update or remove LabMango. `--allow-custom-path` skips all
+this; use it only if you have locked the folder yourself. Desktop mode alone locks nothing.
+
+Setup stops with exit code 3 if LabMango is already set up from another folder; uninstall that copy first.
 
 ### 10.2 Chocolatey / NuGet Package (`labmango.<version>.nupkg`)
 

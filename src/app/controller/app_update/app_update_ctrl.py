@@ -12,6 +12,8 @@ from src.app.controller.app_update.app_update_thread import UpdateCheckThread, U
 from src.app.model.config.task_schedule_config import TaskScheduleConfig
 from src.app.model.update_checker import PackageUpdate
 from src.app.view.ui_dispatch import UiDispatcher
+from src.core.runtime import ServiceError, get_service_backend
+from src.core.winsys import service_home
 from src.mvc.base_controller import BaseController
 from src.mvc.slot_guard import slot_guard
 from src.mvc.task_schedule import task
@@ -305,6 +307,9 @@ class AppUpdateCtrl(BaseController):
         if not self._app_config.APP_UPDATE_ENABLED:
             self._console_emit("App updates are disabled.", "warning")
             return
+        if self._is_service_installed():
+            self._console_emit("An administrator installs updates on this computer.", "warning")
+            return
         if self._auto_applying:
             self._console_emit("Automatic update is currently applying. Please wait until it completes.", "warn")
             return
@@ -423,12 +428,22 @@ class AppUpdateCtrl(BaseController):
         """Alias for UI: cancel during download/install phases."""
         self.cancel_download_install()
 
+    @staticmethod
+    def _is_service_installed() -> bool:
+        """The Windows service runs from the same folder, which only administrators can change (program_folder)."""
+        if os.name != "nt":
+            return False
+        try:
+            return get_service_backend(agent_home=service_home()).status().installed
+        except ServiceError:
+            return False
+
     # -------------- Auto Update --------------
     @task(schedule=TaskScheduleConfig.AUTO_UPDATE, heavy=True)
     def auto_update(self):
         if not self._app_config.APP_UPDATE_ENABLED or self._app_config.IS_DEVELOPMENT:
             return
-        if self._auto_busy or self._auto_applying:
+        if self._auto_busy or self._auto_applying or self._is_service_installed():
             return
         if (self._update_thread and self._update_thread.isRunning()) or (
             self._update_run_thread and self._update_run_thread.isRunning()

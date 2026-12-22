@@ -121,6 +121,26 @@ jobs:
           choco uninstall labmango -y
           if (Test-Path "C:\Program Files\LabMango") { throw "Install directory was not cleaned up by uninstall!" }
 
+      - name: Smoke-test the default install (app and service) in a central tool folder
+        shell: pwsh
+        run: |
+          $dist = (Resolve-Path "prj\build\app").Path
+          New-Item -ItemType Directory -Force "C:\pacman" | Out-Null
+          icacls "C:\pacman" /grant "*S-1-5-11:(OI)(CI)M"
+          choco install labmango -y --source "$dist" --version "${{ needs.verify.outputs.version }}" --params "'/InstallPath:C:\pacman\LabMango'"
+          if ($LASTEXITCODE -ne 0) { throw "Install failed: $LASTEXITCODE" }
+          icacls "C:\pacman"; icacls "C:\pacman\LabMango"
+          Start-Sleep -Seconds 10
+          $service = Get-CimInstance Win32_Service -Filter "Name='LabMangoAgent'"
+          $service | Format-List Name, State, StartName, PathName
+          if ($service.State -ne 'Running' -or $service.PathName -notlike '*C:\pacman\LabMango\LabMango.exe*') { throw "The service does not run from C:\pacman." }
+          if (icacls "C:\pacman\LabMango" | Select-String 'Authenticated Users') { throw "Users can change the program folder." }
+          schtasks /query /tn LabMango
+          if ($LASTEXITCODE -ne 0) { throw "The desktop app has no scheduled task." }
+          choco uninstall labmango -y --params "'/PurgeState'"
+          if (Test-Path "C:\pacman\LabMango") { throw "The program folder was not removed." }
+          if (Get-Service LabMangoAgent -ErrorAction SilentlyContinue) { throw "The service was not removed." }
+
       - name: Remove private key & compute SHA256SUMS-windows.txt
         if: always()
         shell: pwsh

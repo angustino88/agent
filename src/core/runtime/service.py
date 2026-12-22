@@ -56,6 +56,7 @@ def default_command_runner(argv: Sequence[str]) -> CommandResult:
             text=True,
             timeout=30,
             check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),  # the desktop app asks too
         )
     except FileNotFoundError as error:
         raise ServiceError(f"Required system tool not found: {argv[0]}") from error

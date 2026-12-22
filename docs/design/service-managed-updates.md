@@ -74,7 +74,8 @@ It is a different key from the one that signs remote commands.
 
 ## 5. Installing
 
-The folders lie next to each other on the same disk, so a swap is two renames and not a copy of many files:
+`C:\Program Files\LabMango` stands for the installed folder, wherever it is (for example `C:\pacman\LabMango`). The
+folders lie next to each other on the same disk, so a swap is two renames and not a copy of many files:
 
 ```
 C:\Program Files\LabMango\            running version
@@ -152,7 +153,7 @@ remote commands is reused. The web app already shows each agent's version, which
 | A user swaps files between check and install | The folders are writable only for SYSTEM and administrators, from creation on. |
 | A ZIP with paths outside its folder, or a huge ZIP | Paths are refused before unpacking; limits on size and number of files. |
 | The release key is stolen | **The remaining big risk.** The attacker still needs the gateway or the network. Keep the key out of git, sign only in the release workflow, plan its rotation. |
-| Program folder outside `Program Files` | Only if an administrator accepted it at install; the update folder gets its own rights. |
+| Program folder outside `Program Files`, such as `C:\pacman\LabMango` | Setup has locked it already (`src/core/program_folder.py`); the update folder beside it gets the same rights. |
 
 ## 9. Tests
 
@@ -174,8 +175,8 @@ app in the signed-in user's session from SYSTEM. Both are assumptions about Wind
 2. **Backend:** the heartbeat field.
 3. **Service:** check, download, verify and wait. It only logs what it would install.
 4. **Swap, health check, going back, recovery.** On for pilot PCs, then for all.
-5. **Desktop app with normal rights** (`HighestAvailable` → `LeastPrivilege` in `setup.bat`). This ends self-update on
-   PCs without the service; they use Chocolatey.
+5. **Desktop app with normal rights** (`HighestAvailable` → `LeastPrivilege` in `setup.bat`): done with the install in any
+   folder. The desktop app no longer updates itself where the service is installed; until step 4 an administrator does.
 
 The first version with step 4 must be installed on each PC once by an administrator. This is the same visit that adds
 and enrolls the service.

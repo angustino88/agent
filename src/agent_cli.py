@@ -52,6 +52,7 @@ from src.core.agent_api import (  # noqa: E402
 )
 from src.core.agent_api.desktop_identity import clear_managed, load_managed, save_managed  # noqa: E402
 from src.core.agent_api.identity import atomic_write, service_identity_store  # noqa: E402
+from src.core.program_folder import ProgramFolderError, protect_program_folder  # noqa: E402
 from src.core.runtime import (  # noqa: E402
     AgentRunner,
     AlreadyRunningError,
@@ -351,10 +352,24 @@ def cmd_connect_app(args: argparse.Namespace) -> int:
     return EXIT_OK if _connect_desktop_app(service_identity_store()) else EXIT_ERROR
 
 
-def _is_protected_install() -> bool:
-    """The program the service will run, and from source also the script Python is given."""
-    programs = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, __file__]
-    return all(is_protected_program(program) for program in programs)
+def _protect_service_program() -> bool:
+    """Whether no user can change the program the service will run as SYSTEM, after locking its folder if needed."""
+    if not getattr(sys, "frozen", False):  # from source: Python and the script it is given, in folders not ours to lock
+        if is_protected_program(sys.executable) and is_protected_program(__file__):
+            return True
+        print(
+            "Refusing to install the service from source outside Program Files: it runs as SYSTEM, and users could "
+            "change the code. For development pass --allow-custom-path.",
+            file=sys.stderr,
+        )
+        return False
+    try:
+        for change in protect_program_folder(Path(sys.executable).parent):
+            print(change)
+        return True
+    except (ProgramFolderError, OSError) as error:
+        print(f"The service is not installed. {error}", file=sys.stderr)
+        return False
 
 
 def cmd_service(args: argparse.Namespace) -> int:
@@ -378,13 +393,7 @@ def cmd_service(args: argparse.Namespace) -> int:
     )
     try:
         if action == "install":
-            if _is_windows() and not args.allow_custom_path and not _is_protected_install():
-                print(
-                    "Refusing to install the service: it runs as SYSTEM, and this program is outside Program Files. "
-                    "Whoever can write to its folder would control this computer. Move the agent to Program Files, or "
-                    "pass --allow-custom-path if no user can write there.",
-                    file=sys.stderr,
-                )
+            if _is_windows() and not args.allow_custom_path and not _protect_service_program():
                 return EXIT_ERROR
             svc_status = backend.install(start=bool(args.start))
             verb = "Installed and started" if args.start else "Installed"

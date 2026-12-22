@@ -89,13 +89,11 @@ def test_a_planted_manifest_changes_nothing(run, tmp_path):
     assert (victim / "keep.txt").read_text(encoding="utf-8") == "keep"
 
 
-def test_an_upgrade_and_uninstall_find_an_allowed_custom_path(run, tmp_path):
+def test_an_upgrade_and_uninstall_find_a_custom_path(run, tmp_path):
     execute, target, _ = run
     custom = tmp_path / "Lab Tools" / "LabMango"
-    refused = execute("chocolateyinstall.ps1", f"{QUIET}; InstallPath='{custom}'")
-    assert refused.returncode != 0 and not custom.exists()
-    allowed = execute("chocolateyinstall.ps1", f"{QUIET}; InstallPath='{custom}'; AllowCustomPath=$true")
-    assert allowed.returncode == 0, allowed.stdout + allowed.stderr
+    installed = execute("chocolateyinstall.ps1", f"{QUIET}; InstallPath='{custom}'")
+    assert installed.returncode == 0, installed.stdout + installed.stderr
     upgraded = execute("chocolateyinstall.ps1", "NoDesktopShortcut=$true; NoStartMenuShortcut=$true")
     assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
     assert (custom / "LabMangoCiTest.exe").is_file() and not target.exists()
@@ -118,7 +116,7 @@ def test_other_folders_are_not_emptied(run, tmp_path):
     other = tmp_path / "documents"
     other.mkdir()
     (other / "keep.txt").write_text("keep", encoding="utf-8")
-    result = execute("chocolateyinstall.ps1", f"{QUIET}; InstallPath='{other}'; AllowCustomPath=$true")
+    result = execute("chocolateyinstall.ps1", f"{QUIET}; InstallPath='{other}'")
     assert result.returncode != 0 and (other / "keep.txt").exists()
     result = execute("chocolateyuninstall.ps1", f"InstallPath='{other}'")
     assert result.returncode == 0 and (other / "keep.txt").exists()
@@ -153,35 +151,26 @@ def test_an_interrupted_copy_is_repaired_in_the_default_folder(run):
     assert (target / "LabMangoCiTest.exe").is_file() and not (target / "half.dll").exists()
 
 
-@pytest.mark.parametrize("mode", ["desktop", "service"])
-def test_setup_refuses_a_folder_outside_program_files(tmp_path, mode):
+def test_setup_runs_in_any_folder_but_not_beside_another_copy(tmp_path):
     app = tmp_path / "Lab Mango (x86)" / "LabMangoCiTest"
     generate_setup_file("LabMangoCiTest", app / "_internal", service_name="LabMangoCiTestAgent")
     (app / "LabMangoCiTest.exe").write_bytes(b"not a program")
 
-    def setup(program_files: Path, *arguments: str) -> str:
-        # Set by the script itself: Windows gives a new process its own values of these variables.
-        wrapper = tmp_path / "run.bat"
-        wrapper.write_text(
-            "\n".join(
-                (
-                    "@echo off",
-                    f'set "ProgramFiles={program_files}"',
-                    'set "ProgramFiles(x86)="',
-                    'set "ProgramW6432="',
-                    f'call "{app / "_internal" / "setup.bat"}" {" ".join(arguments)} --quiet',
-                )
-            ),
-            encoding="utf-8",
+    def setup() -> subprocess.CompletedProcess:
+        # Only the service mode, which leaves no scheduled task behind.
+        script = app / "_internal" / "setup.bat"
+        return subprocess.run(
+            [str(script), "install", "--mode", "service", "--quiet"], capture_output=True, text=True, timeout=60
         )
-        done = subprocess.run(["cmd", "/d", "/c", str(wrapper)], capture_output=True, text=True, timeout=60)
-        assert "Configuring LabMangoCiTest" in done.stdout, done.stdout + done.stderr
-        return done.stdout
 
-    refused = "Refusing to set up a program outside Program Files"
-    assert refused in setup(tmp_path / "Program Files", "install", "--mode", mode)
-    assert refused in setup(tmp_path / "Lab Mango (x86)" / "Lab", "install", "--mode", mode)
-    # Accepted, then stopped: the program is none. Only the service mode, which leaves no scheduled task behind.
-    if mode == "service":
-        assert refused not in setup(tmp_path / "lab mango (X86)", "install", "--mode", mode)
-        assert refused not in setup(tmp_path / "x", "install", "--mode", mode, "--allow-custom-path")
+    run_key = [r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run", "/v", "LabMangoCiTest"]
+    alone = setup()
+    assert "Installing Windows Service" in alone.stdout, alone.stdout + alone.stderr  # then stops: it is no program
+    try:
+        for program, is_other in ((r"C:\old\LabMangoCiTest.exe", True), (str(app / "LabMangoCiTest.exe"), False)):
+            subprocess.run(["reg", "add", *run_key, "/d", f'"{program}"', "/f"], check=True, capture_output=True)
+            done = setup()
+            assert ("already set up from another folder" in done.stdout) is is_other, done.stdout + done.stderr
+            assert (done.returncode == 3) is is_other
+    finally:
+        subprocess.run(["reg", "delete", *run_key, "/f"], capture_output=True)

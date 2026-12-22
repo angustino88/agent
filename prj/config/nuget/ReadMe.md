@@ -22,8 +22,7 @@ This folder contains the Chocolatey/NuGet package templates packed by
 
 ### Lab PC (default): desktop app and Windows service
 Without `/Mode` a new install sets up both and starts the service; it waits until the computer is enrolled. Remote
-commands need the service. An upgrade keeps the mode of the last install. A computer from before the mode was recorded
-gets both, or keeps what it has if the service is already installed. Use `/Mode:Desktop` for the tray app alone.
+commands need the service. An upgrade keeps the mode of the last install. Use `/Mode:Desktop` for the tray app alone.
 ```powershell
 choco install labmango -y --source https://<artifactory>/artifactory/api/nuget/<repo>
 ```
@@ -41,25 +40,19 @@ The install warns when the service is enrolled but the desktop app got no key; r
 as administrator then.
 
 ### Custom install path, both tray + service, no desktop shortcut
-The service runs this folder's program as SYSTEM, so outside Program Files the install stops unless you confirm with
-`/AllowCustomPath` that users cannot write there.
+Any folder on a local disk works. The service runs its program as SYSTEM, so the install locks the folder: users can start
+the program but not change it. See `docs/build-deployment-guide.md`, 10.1, for the folders above it and for what is refused.
 ```powershell
 choco install labmango -y `
-  --params "'/InstallPath:C:\LabTools\LabMango /AllowCustomPath /Mode:Both /Start /NoDesktopShortcut'"
+  --params "'/InstallPath:C:\pacman\LabMango /NoDesktopShortcut'"
 ```
 
 ### In-place upgrade (preserves enrollment, outbox, install path, and mode)
 ```powershell
 choco upgrade labmango -y
 ```
-Upgrading from a version that kept `install_manifest.json` in ProgramData needs two things once. If the computer used `/InstallPath` or `/Mode`, pass them
-again: the old record in ProgramData could be changed by users and is ignored. If it runs the service, enroll it with
-a new grant from the web app, because users could read the old key:
-```powershell
-$env:LABMANGO_AGENT_GRANT = "eg_..."
-choco upgrade labmango -y --params "'/Mode:Service /Start /EnrollUrl:https://labmango.example/api/dept_a /AgentUid:<uuid>'"
-Remove-Item Env:LABMANGO_AGENT_GRANT
-```
+Versions that kept `install_manifest.json` in ProgramData are not upgraded: uninstall them first with `/PurgeState`, then install and enroll
+the computer with a new grant from the web app. The install stops if it finds such a version.
 
 ### Uninstall
 ```powershell

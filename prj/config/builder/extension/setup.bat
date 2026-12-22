@@ -15,7 +15,7 @@ REM  Options:
 REM    --mode <mode>        Startup mode: both (default) | desktop | service
 REM    --service            Shorthand for --mode service
 REM    --start              Start the Windows service after install
-REM    --allow-custom-path  Accept a folder outside Program Files (no user may write to it)
+REM    --allow-custom-path  Do not lock the folder for the service (you made sure no user can write to it)
 REM    --quiet, --no-pause  Non-interactive mode (never pause on exit)
 REM    -h, --help           Show this usage text
 REM
@@ -39,7 +39,6 @@ set "ACTION=install"
 set "MODE=both"
 set "START_AFTER=0"
 set "SERVICE_ARGS="
-set "IS_PROTECTED=0"
 set "QUIET=0"
 set "EXIT_CODE=0"
 
@@ -158,26 +157,23 @@ if not exist "%EXEC_FILE%" (
     goto :finish
 )
 
-REM The app starts with the highest rights of whoever signs in, the service as SYSTEM: no user may change the program.
-call :check_folder "%ProgramFiles%"
-call :check_folder "%ProgramFiles(x86)%"
-call :check_folder "%ProgramW6432%"
-if "%IS_PROTECTED%"=="0" if "%SERVICE_ARGS%"=="" (
-    echo [ERROR] Refusing to set up a program outside Program Files, where users could replace it.
-    echo         Move it there, or pass --allow-custom-path if no user can write to its folder.
-    set "EXIT_CODE=1"
-    goto :finish
+REM Another copy would run beside this one, or an earlier version would come back.
+"%SYS%\reg.exe" query "%RUN_REG_HKLM%" /v "%TASK_NAME%" >nul 2>&1
+if not errorlevel 1 (
+    "%SYS%\reg.exe" query "%RUN_REG_HKLM%" /v "%TASK_NAME%" | "%SYS%\find.exe" /I "%EXEC_FILE%" >nul
+    if errorlevel 1 goto :other_copy
+)
+"%SYS%\sc.exe" query "%SERVICE_NAME%" >nul 2>&1
+if not errorlevel 1 (
+    "%SYS%\sc.exe" qc "%SERVICE_NAME%" 4096 | "%SYS%\find.exe" /I "%EXEC_FILE%" >nul
+    if errorlevel 1 goto :other_copy
 )
 
-if /I "%MODE%"=="desktop" call :install_desktop
-if errorlevel 1 ( set "EXIT_CODE=1" & goto :finish )
-
-if /I "%MODE%"=="service" call :install_service
-if errorlevel 1 ( set "EXIT_CODE=1" & goto :finish )
-
-if /I "%MODE%"=="both" (
+if /I not "%MODE%"=="service" (
     call :install_desktop
     if errorlevel 1 ( set "EXIT_CODE=1" & goto :finish )
+)
+if /I not "%MODE%"=="desktop" (
     call :install_service
     if errorlevel 1 ( set "EXIT_CODE=1" & goto :finish )
 )
@@ -243,16 +239,15 @@ goto :finish
 REM ============================================================================
 REM  SUBROUTINES
 REM ============================================================================
-:check_folder
-REM Sets IS_PROTECTED=1 when APP_ROOT lies below the given folder.
-if "%~1"=="" exit /b 0
-set "REST=!APP_ROOT:%~1\=!"
-if /I "%~1\!REST!"=="!APP_ROOT!" set "IS_PROTECTED=1"
-exit /b 0
+:other_copy
+echo [ERROR] %APP_DISPLAY_NAME% is already set up from another folder. Uninstall it first:
+echo         run "_internal\setup.bat uninstall" in that folder, or uninstall its package.
+set "EXIT_CODE=3"
+goto :finish
 
 :install_desktop
-REM Next to the program, not in TEMP: nobody can change the task between writing and registering it.
-set "XML_FILE=%APP_ROOT%\%APP_NAME%_task_%RANDOM%_%RANDOM%.xml"
+REM Not in TEMP or next to the program: users could change the task between writing and registering it.
+set "XML_FILE=%SystemRoot%\%APP_NAME%_task_%RANDOM%_%RANDOM%.xml"
 echo [INFO] Writing Task Scheduler definition to temporary XML...
 
 (
@@ -288,7 +283,7 @@ echo   ^</Triggers^>
 echo   ^<Principals^>
 echo     ^<Principal id="Author"^>
 echo       ^<GroupId^>BUILTIN\Users^</GroupId^>
-echo       ^<RunLevel^>HighestAvailable^</RunLevel^>
+echo       ^<RunLevel^>LeastPrivilege^</RunLevel^>
 echo     ^</Principal^>
 echo   ^</Principals^>
 echo   ^<Settings^>

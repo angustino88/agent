@@ -15,7 +15,7 @@ $ErrorActionPreference = 'Stop'
 #   /AgentUid:<uuid>      Optional unattended enrollment agent UID
 #   /Grant:<eg_...>       Optional one-time grant (prefer $env:LABMANGO_AGENT_GRANT)
 #   /CaBundle:<path>      Optional custom CA bundle for enrollment
-#   /AllowCustomPath      Accept an install outside Program Files (no user may be able to write to the folder)
+#   /AllowCustomPath      Do not lock the folder for the service (you made sure no user can write to it)
 #   /Insecure             Allow http:// / skip TLS verification during enrollment
 # ============================================================================
 
@@ -30,8 +30,9 @@ $expectedSha256 = '{{ZIP_SHA256}}'
 # ProgramData, so the install_manifest.json that earlier versions kept there is not read.
 $registryPath = "HKLM:\SOFTWARE\$appName\Agent"
 $recorded = Get-ItemProperty -Path $registryPath -ErrorAction SilentlyContinue
-if (-not $recorded -and (Test-Path (Join-Path $Env:ProgramData "$appName\install_manifest.json"))) {
-    Write-Warning "An earlier version is installed. If it used /InstallPath or /Mode, pass them again this once."
+$runKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
+if (-not $recorded -and ((Get-Service -Name $serviceName -ErrorAction SilentlyContinue) -or (Get-ItemProperty -Path $runKey -ErrorAction SilentlyContinue).$appName)) {
+    throw "An earlier version of $appDisplayName is set up on this computer. Uninstall it first: run '_internal\setup.bat uninstall' in its folder as administrator."
 }
 
 $system32 = [Environment]::GetFolderPath('System')
@@ -53,19 +54,14 @@ $installPath = if ($pp.InstallPath) {
     Join-Path $Env:ProgramFiles $appName
 }
 
-$installedService = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
-$runKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
 $mode = if ($pp.Mode) {
     $pp.Mode.Trim()
 } elseif ($recorded -and $recorded.Mode) {
     [string]$recorded.Mode
-} elseif ($installedService) {
-    # An earlier version set this computer up; only administrators can create services and machine-wide startup entries.
-    if ((Get-ItemProperty -Path $runKey -ErrorAction SilentlyContinue).$appName) { 'Both' } else { 'Service' }
 } else {
     'Both'  # the service for remote commands and work without a user, the desktop app for everything with a window
 }
-$isDefaultMode = -not ($pp.Mode -or ($recorded -and $recorded.Mode) -or $installedService)
+$isDefaultMode = -not ($pp.Mode -or ($recorded -and $recorded.Mode))
 
 $validModes = @('Desktop', 'Service', 'Both', 'None')
 $matchedMode = $validModes | Where-Object { $_ -ieq $mode } | Select-Object -First 1
@@ -74,17 +70,16 @@ if (-not $matchedMode) {
 }
 $mode = $matchedMode
 
-# The service runs this folder's program as SYSTEM, and the desktop app starts it with the highest rights of whoever
-# signs in. Users cannot write below Program Files; anywhere else the administrator has to vouch for it.
+# Any folder will do. The service runs its program as SYSTEM, so users may only read and start it there; outside
+# Program Files the folder is locked before the files arrive, and "service install" checks the folders above it.
 $installPath = [System.IO.Path]::GetFullPath($installPath).TrimEnd('\')
 $protectedRoots = @($Env:ProgramFiles, ${Env:ProgramFiles(x86)}, $Env:ProgramW6432) | Where-Object { $_ }
 $isProtected = [bool]($protectedRoots | Where-Object {
     $installPath.StartsWith($_.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
 })
-$wasAllowed = $recorded -and ($recorded.InstallPath -ieq $installPath)  # an administrator allowed it earlier
-if (-not $isProtected -and -not $wasAllowed -and -not [bool]$pp.AllowCustomPath) {
-    throw "Refusing to install in ${installPath}: only Program Files is protected from users. Use the default path, or pass /AllowCustomPath if no user can write there."
-}
+$hasService = $mode -in @('Service', 'Both')
+$isLockedHere = $hasService -and -not $isProtected -and -not [bool]$pp.AllowCustomPath
+$wasOurs = $recorded -and ($recorded.InstallPath -ieq $installPath)
 
 # A service that is not enrolled yet waits for it, so starting it early does no harm.
 $startAfter          = [bool]$pp.Start -or $isDefaultMode
@@ -144,14 +139,20 @@ try {
 
     if ((Test-Path $installPath) -and -not $keepExisting) {
         # The default folder and the recorded one are ours, also when an earlier copy was interrupted.
-        $isOurs = $wasAllowed -or ($installPath -ieq (Join-Path $Env:ProgramFiles $appName)) -or (Test-Path $exePath)
+        $isOurs = $wasOurs -or ($installPath -ieq (Join-Path $Env:ProgramFiles $appName)) -or (Test-Path $exePath)
         if (-not $isOurs -and (Get-ChildItem -Path $installPath -Force | Select-Object -First 1)) {
             throw "$installPath holds other files and no $appName.exe; choose an empty folder."
         }
         Write-Host "Replacing existing installation in $installPath (preserving %PROGRAMDATA%\$appName\agent)..." -ForegroundColor Yellow
-        Remove-Item -Path $installPath -Recurse -Force
+        # "rd" removes links in it without following them.
+        & (Join-Path $system32 'cmd.exe') /d /c rd /s /q "`"$installPath`""
+        if (Test-Path $installPath) { throw "$installPath could not be removed; close the programs that use it." }
     }
     New-Item -Path $installPath -ItemType Directory -Force | Out-Null
+    if ($isLockedHere) {
+        & (Join-Path $system32 'icacls.exe') $installPath /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "The rights on $installPath could not be set (icacls exit code $LASTEXITCODE)." }
+    }
     Copy-Item -Path (Join-Path $stageDir '*') -Destination $installPath -Recurse -Force
 } finally {
     if (Test-Path $stageDir) {
@@ -208,6 +209,14 @@ if ($createDesktopLink) {
 }
 
 # ------------------------------
+# Record path and mode for upgrades and uninstall, also of an install that stops in a later step
+# ------------------------------
+New-Item -Path $registryPath -Force | Out-Null
+Set-ItemProperty -Path $registryPath -Name 'InstallPath' -Value $installPath
+Set-ItemProperty -Path $registryPath -Name 'Mode' -Value $mode
+Set-ItemProperty -Path $registryPath -Name 'Version' -Value '{{VERSION}}'
+
+# ------------------------------
 # 6. Optional unattended enrollment (never logs or persists grant)
 # ------------------------------
 if ($pp.EnrollUrl -and $pp.AgentUid) {
@@ -248,7 +257,7 @@ if (-not $skipSetup -and ($mode -ine 'None') -and (Test-Path $setupBat)) {
     $shouldStart = $startAfter -or $serviceWasRunning
     $setupArgs = "install --mode $($mode.ToLowerInvariant()) --quiet"
     if ($shouldStart) { $setupArgs += ' --start' }
-    if (-not $isProtected) { $setupArgs += ' --allow-custom-path' }
+    if ([bool]$pp.AllowCustomPath) { $setupArgs += ' --allow-custom-path' }
 
     Write-Host "Configuring host startup via setup.bat ($setupArgs)..." -ForegroundColor Cyan
     $proc = Start-Process -FilePath (Join-Path $system32 'cmd.exe') `
@@ -265,15 +274,7 @@ if (-not $skipSetup -and ($mode -ine 'None') -and (Test-Path $setupBat)) {
 }
 
 # ------------------------------
-# 8. Record path and mode for upgrades and uninstall
-# ------------------------------
-New-Item -Path $registryPath -Force | Out-Null
-Set-ItemProperty -Path $registryPath -Name 'InstallPath' -Value $installPath
-Set-ItemProperty -Path $registryPath -Name 'Mode' -Value $mode
-Set-ItemProperty -Path $registryPath -Name 'Version' -Value '{{VERSION}}'
-
-# ------------------------------
-# 9. Non-fatal post-install preflight summary
+# 8. Non-fatal post-install preflight summary
 # ------------------------------
 try {
     Write-Host "Running offline diagnostics (labmango-agent doctor --offline)..." -ForegroundColor DarkGray
