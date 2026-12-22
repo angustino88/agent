@@ -150,13 +150,22 @@ def test_setup_refuses_a_folder_outside_program_files(tmp_path, mode):
     (app / "LabMangoCiTest.exe").write_bytes(b"not a program")
 
     def setup(program_files: Path, *arguments: str) -> str:
-        done = subprocess.run(
-            ["cmd", "/d", "/c", str(app / "_internal" / "setup.bat"), *arguments, "--quiet"],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            env={**os.environ, "ProgramFiles": str(program_files), "ProgramFiles(x86)": "", "ProgramW6432": ""},
+        # Set by the script itself: Windows gives a new process its own values of these variables.
+        wrapper = tmp_path / "run.bat"
+        wrapper.write_text(
+            "\n".join(
+                (
+                    "@echo off",
+                    f'set "ProgramFiles={program_files}"',
+                    'set "ProgramFiles(x86)="',
+                    'set "ProgramW6432="',
+                    f'call "{app / "_internal" / "setup.bat"}" {" ".join(arguments)} --quiet',
+                )
+            ),
+            encoding="utf-8",
         )
+        done = subprocess.run(["cmd", "/d", "/c", str(wrapper)], capture_output=True, text=True, timeout=60)
+        assert "Configuring LabMangoCiTest" in done.stdout, done.stdout + done.stderr
         return done.stdout
 
     refused = "Refusing to set up a program outside Program Files"
