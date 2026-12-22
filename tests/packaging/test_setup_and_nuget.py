@@ -55,7 +55,7 @@ def test_generate_setup_file_produces_hardened_crlf_batch_script(tmp_path):
                 break
     assert xml_lines, "Task Scheduler XML block not found in setup.bat"
     xml_doc = "\n".join(xml_lines)
-    assert 'encoding="UTF-8"' in xml_doc
+    assert xml_doc.startswith('<?xml version="1.0"?>')  # schtasks refuses a file that names UTF-8
     assert "UTF-16" not in xml_doc
 
     ns = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
