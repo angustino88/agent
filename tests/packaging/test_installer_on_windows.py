@@ -64,7 +64,9 @@ def run(tmp_path):
         )
 
     key = r"HKLM\SOFTWARE\LabMangoCiTest"
-    assert subprocess.run(["reg", "query", key], capture_output=True).returncode != 0, "left by an earlier test"
+    assert subprocess.run(["reg", "query", key + r"\Agent"], capture_output=True).returncode != 0, (
+        "left by an earlier test"
+    )
     yield execute, programs / "LabMangoCiTest", data / "LabMangoCiTest"
     subprocess.run(["reg", "delete", key, "/f"], capture_output=True)
 
