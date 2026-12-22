@@ -121,7 +121,9 @@ check of its own, but runs nothing unless every check passes:
    journal; the action is a known one and carries only its own parameters (`envelope.ACTION_PARAMS`;
    `delay_seconds` 10–600, `lines` 1–5000); it is not issued in the future or valid for over 30 min
    (`invalid_lifetime`), so it cannot outlive the journal. A refusal is reported as
-   `rejected_by_agent` with that reason code.
+   `rejected_by_agent` with that reason code. That includes an envelope whose signature is wrong, so whoever can
+   answer in the backend's place can make a waiting command end as refused, but never make one run. A command that was
+   already accepted and only waits for its acknowledgment is not affected by such a copy.
 2. It writes `command_checkpoint.json` with the boot time, then reports `acked` and **acts only after
    the backend accepts it**. `409` (cancelled or expired meanwhile) or another final refusal stops it. After no
    answer, or `409 request_in_progress`, the same ack is sent again every cycle until `expires_at`; the checkpoint
