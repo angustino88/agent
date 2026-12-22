@@ -61,7 +61,7 @@ from src.core.runtime import (  # noqa: E402
     is_pid_alive,
     run_diagnostics,
 )
-from src.core.winsys import is_elevated, service_home  # noqa: E402
+from src.core.winsys import is_elevated, is_protected_program, service_home  # noqa: E402
 
 COMMANDS = ("enroll", "run", "service", "status", "doctor", "unenroll", "version")
 GRANT_ENV = "LABMANGO_AGENT_GRANT"
@@ -348,6 +348,12 @@ def cmd_service(args: argparse.Namespace) -> int:
             svc_status = backend.install(start=bool(args.start))
             verb = "Installed and started" if args.start else "Installed"
             print(f"{verb} service {svc_status.service_name} ({svc_status.platform}, state={svc_status.state}).")
+            if _is_windows() and not is_protected_program(sys.executable):
+                print(
+                    f"Warning: the service runs {sys.executable} as SYSTEM, but the file is outside Program Files. "
+                    "If users can write to that folder they control this computer; move the agent to Program Files.",
+                    file=sys.stderr,
+                )
             if _is_windows() and service_identity_store().load() is None:
                 print(
                     "Warning: the service is not enrolled. Run enroll as administrator or, on a computer enrolled "

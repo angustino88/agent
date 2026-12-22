@@ -85,3 +85,12 @@ def test_enrollment_continues_when_the_keys_cannot_be_written(tmp_path, monkeypa
         IdentityStore(tmp_path), ({"key_id": "k"},), backend_key="dept_a", verify=True, logger=logger
     )
     assert "access denied" in warnings[0]
+
+
+def test_only_program_files_counts_as_protected(tmp_path, monkeypatch):
+    for name in ("ProgramFiles(x86)", "ProgramW6432"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "Program Files"))
+    assert winsys.is_protected_program(tmp_path / "Program Files" / "LabMango" / "LabMango.exe")
+    assert not winsys.is_protected_program(tmp_path / "Program Files Fake" / "LabMango.exe")
+    assert not winsys.is_protected_program(tmp_path / "labmango-agent" / "LabMango.exe")
